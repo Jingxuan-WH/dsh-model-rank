@@ -30,8 +30,8 @@
 ## In 30 seconds
 
 - **One panel, seven tabs**: Arena, Intelligence, Capability (LiveBench 2.0), OpenRouter weekly,
-  OpenRouter monthly, Market share, and 本机接入 — six public boards plus a local usage page
-  (the dashboard inside the 本机接入 tab). Different measurements stay separate; there is deliberately
+  OpenRouter monthly, Market share, and Local — six public boards plus a local usage page
+  (the dashboard inside the Local tab; 本机接入 in the Chinese UI). Different measurements stay separate; there is deliberately
   no made-up "overall score".
 - **Your models are tagged**: the plugin reads your local model list from `cordis.patch.yml`
   (read-only) and marks the rows you can actually use on every board.
@@ -80,7 +80,7 @@ actually run, and where your tokens go.
 > bundled with the package. On a fresh install those two tabs may be empty until the host completes
 > its first online refresh.
 
-### 2) 本机接入: what you have, what you use
+### 2) Local: what you have, what you use
 
 - **Connected tags** (all boards): model lists are read from
   `<DSH_HOME>/profiles/*/cordis.patch.yml`, normalized and matched to leaderboard rows. A
@@ -166,8 +166,8 @@ Restart `dsh web` afterwards, then reload the page.
 
 1. **Look at the sidebar**: after the restart, a "Model Rank" icon is there;
 2. **Open it**: the panel header shows "data updated at …" and seven tabs (Arena / Intelligence /
-   Capability / OpenRouter weekly / OpenRouter monthly / Market share / 本机接入);
-3. **Open the 本机接入 tab**: KPI cards, the usage ranking and your provider list are there.
+   Capability / OpenRouter Week / OpenRouter Month / Market Share / Local);
+3. **Open the Local tab**: KPI cards, the usage ranking and your provider list are there.
    On a brand-new install it may show the bundled snapshot and explain the counting start; the
    Intelligence and Capability tabs appear after the host's first online refresh.
 
@@ -255,13 +255,21 @@ model.
 0.2.x (verified on 0.2.1-rc.5). Older versions may lack the required slots.
 
 **Is the interface available in English?**
-The panel UI is currently Chinese (it follows the DSH UI language). An English UI is on the roadmap.
+Yes. The panel ships with English and Simplified Chinese and follows the DSH interface language: it
+reads DSH's own language setting (on hosts that don't expose it, the page language `<html lang>`,
+then the browser language) and re-renders when that language changes. Chinese (`zh*`) shows the
+Chinese UI; any other language shows English. Model, provider and data-source names (LMArena,
+LiveBench, OpenRouter, …) are never translated, and day boundaries stay on Asia/Shanghai in both
+languages. Messages that the host half generates (local-usage warnings, the "source refresh failed /
+snapshot write failed" banners) are recognised by their wording and shown in English too. Known gap:
+the low-level diagnostic text that appears after "Source fetch failed:" when a public source
+cannot be fetched is passed through as the host produced it, so it may still be Chinese.
 
 ## Data sources and attribution
 
 The panel has **7 tabs**: **6 public board views** (Arena / Intelligence / Capability / OpenRouter
 weekly / OpenRouter monthly / Market share) from **4 independent public data sources** (LMArena /
-Artificial Analysis / LiveBench / OpenRouter), plus **1 local view** (the 本机接入 tab) whose data comes
+Artificial Analysis / LiveBench / OpenRouter), plus **1 local view** (the Local tab) whose data comes
 from your own machine. Counting the local source, that makes **5 data sources** — they come from
 **different measurement systems** and are **not comparable**; the plugin never merges them into a
 "total score". Every tab states its own basis, and the "Source" column lists the public pages the
@@ -273,7 +281,7 @@ host actually fetches.
 | **Intelligence** | Artificial Analysis Intelligence Index (0–100) plus price / speed / context / open-weight flag | [artificialanalysis.ai/models](https://artificialanalysis.ai/models) | With AA's site; fetched **at runtime on your machine** every 24 hours | **Runtime-only; not redistributed** with the repo or package; rights belong to Artificial Analysis |
 | **Capability** (LiveBench 2.0) | LiveBench 2.0 long-horizon benchmark: official **weighted mean** of the current release's capability suites (weights from the official categories JSON; missing suites are left out of the denominator; 7 categories in the current release, and this can change between releases); the panel shows the current release | [livebench.ai](https://livebench.ai/) (official public CSVs: `/data/<release>/table.csv` and `categories.json`) | With LiveBench releases; the plugin checks every 24 hours | **Runtime-only; not redistributed**; LiveBench is an independent open-source project (code Apache-2.0); data rights belong to LiveBench |
 | **OpenRouter weekly / monthly / market share** | Real token usage over the last 7 / 30 days and provider request share, from OpenRouter's public page tables | [openrouter.ai/rankings](https://openrouter.ai/rankings) | With the page (it shows its data-through date); the plugin fetches every 24 hours | **CC BY 4.0** (per the source site) |
-| **本机接入** | Your machine's token usage, estimated spend and configured inventory, aggregated locally (read-only, never uploaded) | Your own machine: `<DSH_HOME>/profiles/*/cordis.patch.yml`, `<DSH_HOME>/sessions/**/session*.jsonl(.zstd)`, and optionally `<DSH_HOME>/dsh-usage/provider-snapshots.json` | Read on every refresh; silently every 60 s while the panel is visible (local data only) | Your data; read-only, never uploaded |
+| **Local** | Your machine's token usage, estimated spend and configured inventory, aggregated locally (read-only, never uploaded) | Your own machine: `<DSH_HOME>/profiles/*/cordis.patch.yml`, `<DSH_HOME>/sessions/**/session*.jsonl(.zstd)`, and optionally `<DSH_HOME>/dsh-usage/provider-snapshots.json` | Read on every refresh; silently every 60 s while the panel is visible (local data only) | Your data; read-only, never uploaded |
 
 > "Data updated at" in the panel is the snapshot's fetch time. Each source's own "data through"
 > date is authoritative on the source page; fetch cadence is not data freshness.

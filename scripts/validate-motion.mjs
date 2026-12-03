@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
+import { i18nBlock } from './i18n-helpers.mjs';
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { create, act } = require('react-test-renderer');
@@ -57,7 +58,8 @@ if (start >= 0) {
     setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),
     buildRowDetail:detail=>detail?{title:detail.title,ariaLabel:detail.title+' 明细',subtitleBits:[],sections:[]}:null };
   vm.createContext(context);
-  vm.runInContext(`const {useState,useEffect,useMemo,useRef,useCallback}=React; const h=React.createElement; ${source.slice(start,end)}; this.Drawer=RowDetailDrawer;`,context);
+  // 抽屉文案走 t()：一并注入 client.js 的字符串表（vm 里没有 <html lang>/navigator → 默认中文）
+  vm.runInContext(`const {useState,useEffect,useMemo,useRef,useCallback}=React; const h=React.createElement; ${i18nBlock(source)}; ${source.slice(start,end)}; this.Drawer=RowDetailDrawer;`,context);
   let tree;
   let detail = null;
   const render = () => React.createElement(context.Drawer,{detail,onClose:close});

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { LOCALES } from './i18n-helpers.mjs';
 const code = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
 const models = Array.from({length:500}, (_,i)=>({id:`model-${i}`,name:`Model ${i}`}));
 const inventory = {userModelsCount:500,userProviders:[{name:'demo',display:'Demo Gateway',models}]};
@@ -13,12 +14,16 @@ const usage = {totals:metrics,ranges:{today:bucket,d7:bucket,d30:bucket,all:buck
 const snapshot = {version:1,arena:{rows:[]},usage:{weekly:[],month:[],marketShare:[]}};
 const store = new Map();
 globalThis.localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,String(v))};
-globalThis.document={getElementById:()=>null,head:{appendChild(){}},createElement:()=>({}),addEventListener(){},removeEventListener(){},visibilityState:'visible'};
+// documentElement.lang：DSH 把界面语言同步到 <html lang>，下面按 zh / en 各跑一遍
+globalThis.document={getElementById:()=>null,head:{appendChild(){}},createElement:()=>({}),addEventListener(){},removeEventListener(){},visibilityState:'visible',documentElement:{lang:'zh-CN'}};
 globalThis.window={__ModuleLoader__:{load(r){globalThis.registration=r;}}};
 globalThis.fetch=()=>new Promise(()=>{}); // leave network pending; cached UI remains usable
 new Function('window',code)(window);
 const plugin=registration.factory(s=>{assert.equal(s,'react');return React;});
 let Panel;
+const L=(key,vars)=>plugin.__test.t(key,vars);
+// 带占位符的文案只取占位符之前的固定前缀做 includes 匹配
+const prefix=(key)=>plugin.__test.STRINGS[plugin.__test.currentLang()][key].split('{')[0];
 await plugin.apply({slots:{inject(n,f){f();},register(o,c){if(o.name==='main')Panel=c;}},get(){},effect(f){return f();}});
 function mount(data=usage){
  store.set('dsh-model-rank:tab','local');
@@ -37,17 +42,17 @@ const button=(tree,label)=>tree.root.findAllByType('button').find(n=>n.children.
 test('500 model inventory mounts only a compact preview and can expand / collapse',()=>{
  const t=mount();try{
  assert.ok(cls(t,'mrr-modelchip').length<=8,'inventory must not mount all 500 chips');
- const more=button(t,'展开模型');assert.ok(more,'expansion control is discoverable');
+ const more=button(t,prefix('local.expand'));assert.ok(more,'expansion control is discoverable');
  act(()=>more.props.onClick());assert.equal(more.props['aria-expanded'],true);
  assert.ok(cls(t,'mrr-modelchip').length<=50,'expanded inventory is paged');
- act(()=>button(t,'收起模型').props.onClick());assert.ok(cls(t,'mrr-modelchip').length<=8);
+ act(()=>button(t,L('local.collapse')).props.onClick());assert.ok(cls(t,'mrr-modelchip').length<=8);
  }finally{act(()=>t.unmount());}
 });
 test('long model usage ranking is bounded and pagination is reversible',()=>{
  const t=mount();try{
  const table=cls(t,'mrr-usage-modeltable')[0];assert.ok(table.findAllByType('tr').length<=11,'show 10 model rows initially');
- act(()=>button(t,'下一页').props.onClick());assert.ok(JSON.stringify(t.toJSON()).includes('Model 10'));
- act(()=>button(t,'上一页').props.onClick());assert.ok(JSON.stringify(t.toJSON()).includes('Model 0'));
+ act(()=>button(t,L('common.next')).props.onClick());assert.ok(JSON.stringify(t.toJSON()).includes('Model 10'));
+ act(()=>button(t,L('common.prev')).props.onClick());assert.ok(JSON.stringify(t.toJSON()).includes('Model 0'));
  }finally{act(()=>t.unmount());}
 });
 test('zero search results keep the same search field mounted and recover on clear',()=>{
@@ -75,5 +80,10 @@ test('each tab retains its own search without carrying a hidden filter into anot
  assert.equal(t.root.findByType('input').props.value,'Model 499');
  }finally{act(()=>t.unmount());}
 });
-let failed=0;for(const [name,fn] of tests){try{fn();console.log('PASS',name);}catch(e){failed++;console.error('FAIL',name,e.message);}}
+let failed=0;
+for(const lang of LOCALES){
+ document.documentElement.lang=lang==='zh'?'zh-CN':'en';
+ assert.equal(plugin.__test.currentLang(),lang);
+ for(const [name,fn] of tests){try{fn();console.log('PASS',`[${lang}]`,name);}catch(e){failed++;console.error('FAIL',`[${lang}]`,name,e.message);}}
+}
 assert.equal(failed,0,`${failed} local interaction regressions`);

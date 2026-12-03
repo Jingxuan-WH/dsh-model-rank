@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
+import { LOCALES, i18nBlock } from './i18n-helpers.mjs';
 const require=createRequire(import.meta.url);
 const React=require('react');
 const {create,act}=require('react-test-renderer');
@@ -11,11 +12,15 @@ const source=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8');
 const start=source.indexOf('  function Panel(props) {');
 const end=source.indexOf('    const changeTab =',start);
 const hooks=source.slice(start,end);
+// Panel 的文案走 t()：把 client.js 里的字符串表 / t() / useLang 一起放进 vm；语言由 <html lang> 决定
+const i18n=i18nBlock(source);
+const STRINGS=(()=>{const box={};vm.runInNewContext(`${i18n}; box.STRINGS=STRINGS;`,{box});return box.STRINGS;})();
+let LANG='zh';
 const payload=(id,meta={})=>({snapshot:{version:1,id},meta,inventory:{}});
 async function harness(cached=payload('cache')){
   let now=1000, nextTimer=0, state, tree;
   const timers=new Map(),listeners=new Map(),gets=[],posts=[],writes=[];
-  const document={visibilityState:'visible',addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}};
+  const document={visibilityState:'visible',documentElement:{lang:LANG==='zh'?'zh-CN':'en'},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}};
   const deferred=(list)=>new Promise((resolve,reject)=>list.push({resolve,reject,at:now}));
   const context={React,document,localStorage:{getItem:()=>null},TAB_KEY:'tab',
     Date:{now:()=>now},setTimeout:(fn,ms)=>{timers.set(++nextTimer,{fn,at:now+ms});return nextTimer;},clearTimeout:id=>timers.delete(id),
@@ -24,7 +29,7 @@ async function harness(cached=payload('cache')){
     refreshFeedback:result=>result?.reason==='busy'?{type:'busy',message:'busy'}:result?.ok===false?{type:'error',message:'failed'}:{type:'ok',message:null},
     capture:value=>{state=value;}};
   vm.createContext(context);
-  vm.runInContext(`const {useState,useEffect,useMemo,useRef,useCallback}=React; this.Probe=${hooks}capture({payload,meta,loading,refreshing,error,refreshNote,onRefresh});return null;}`,context);
+  vm.runInContext(`const {useState,useEffect,useMemo,useRef,useCallback}=React; ${i18n}; this.Probe=${hooks}capture({payload,meta,loading,refreshing,error,refreshNote,onRefresh});return null;}`,context);
   await act(async()=>{tree=create(React.createElement(context.Probe));});
   return {gets,posts,writes,timers,listeners,get state(){return state;},
     async resolve(request,value){await act(async()=>request.resolve(value));},
@@ -35,7 +40,9 @@ async function harness(cached=payload('cache')){
     async unmount(){await act(async()=>tree.unmount());}};
 }
 let failures=0;
-async function test(name,run){try{await run();console.log('PASS',name);}catch(error){failures++;console.error('FAIL',name,error.message);}}
+async function test(name,run){try{await run();console.log('PASS',`[${LANG}]`,name);}catch(error){failures++;console.error('FAIL',`[${LANG}]`,name,error.message);}}
+for(const lang of LOCALES){
+LANG=lang;
 await test('bundled startup follows the host automatic refresh without another POST',async()=>{
   const app=await harness(payload('bundle',{bundled:true}));
   try{
@@ -67,7 +74,7 @@ await test('busy feedback clears even after multiple still-refreshing responses'
     // Busy is a neutral note, not an error, and it outlives the 4.2s transient-note timeout.
     assert.equal(app.state.refreshNote,'busy');assert.equal(app.state.error,null);
     await app.advance(5000);await app.resolve(app.gets[2],payload('done',{refreshing:false}));
-    assert.equal(app.state.refreshNote,'榜单已更新');assert.equal(app.state.error,null);assert.equal(app.state.payload.snapshot.id,'done');
+    assert.equal(app.state.refreshNote,STRINGS[LANG]['refresh.updated']);assert.equal(app.state.error,null);assert.equal(app.state.payload.snapshot.id,'done');
     await app.advance(4200);assert.equal(app.state.refreshNote,'');
   }finally{await app.unmount();}
 });
@@ -150,4 +157,5 @@ await test('manual POST without snapshot still ends uncached loading and exposes
     }finally{await app.unmount();}
   }
 });
-if(failures)process.exitCode=1;else console.log('Snapshot synchronization validation passed.');
+}
+if(failures)process.exitCode=1;else console.log('Snapshot synchronization validation passed (zh + en).');
