@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LOCALES, CJK_RE, escHtml, cjkSnippets } from './i18n-helpers.mjs';
 
 // P1-15：不写死本机绝对路径（脚本可复制到其它 checkout / CI 运行）
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -181,7 +182,8 @@ globalThis.document = {
   head: { appendChild() {} },
   getElementById() { return null; },
   createElement: () => ({}),
-  documentElement: {},
+  // DSH 的 LocaleRuntime 会把界面语言同步到 <html lang>；测试按语言切换它
+  documentElement: { lang: 'zh-CN' },
 };
 
 // ---- 加载 client bundle（模拟 loader 语义）----
@@ -224,8 +226,6 @@ const main = registered.find((r) => r.options.name === 'main');
 const icon = registered.find((r) => r.options.name === 'sidebar.panellist');
 if (!main || !icon) throw new Error('main 或 sidebar.panellist 未注册');
 
-const iconHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(icon.Component, { size: 16, active: false }));
-
 // 每个 tab 单独渲染一次（localStorage 里先放 tab key + 用量缓存）
 function renderPanelCustom(tab, snapshotObj, usageObj, metaObj) {
   store.set('dsh-model-rank:snapshot', JSON.stringify({ snapshot: snapshotObj, meta: metaObj || metaFixture, inventory: inventoryFixture, at: nowMs }));
@@ -237,135 +237,189 @@ function renderPanel(tab) {
   // 每次都用原始 fixture，避免前一个用例污染
   return renderPanelCustom(tab, snapshot, usageFixture, metaFixture);
 }
-const panelHtml = renderPanel('arena');
-const panelLocal = renderPanel('local');
-const panelLivebench = renderPanel('livebench');
-const panelShare = renderPanel('share');
 
-// 空态：bundled 快照（livebench=null + livebench-data 标记 runtime-fetch-only + lastSuccessMs=null）
-// 验证：能力榜空态文案 / 状态条「待联网更新」措辞 / 页头「内置快照 · 等待联网更新」
-const savedLivebench = snapshot.livebench;
-const savedSources = snapshot.sources;
-snapshot.livebench = null;
-snapshot.sources = {
-  ...snapshot.sources,
-  'livebench-data': { url: 'https://livebench.ai/', ok: false, error: 'bundled snapshot excludes LiveBench data (runtime fetch only)' },
-};
-const bundledMeta = { ...metaFixture, bundled: true, lastSuccessMs: null };
-store.set('dsh-model-rank:snapshot', JSON.stringify({ snapshot, meta: bundledMeta, inventory: inventoryFixture, at: nowMs }));
-store.set('dsh-model-rank:tab', 'livebench');
-const panelLivebenchEmpty = ReactDOMServer.renderToStaticMarkup(React.createElement(main.Component, {}));
-snapshot.livebench = savedLivebench;
-snapshot.sources = savedSources;
+// ---- 界面语言：同一份断言分别在 zh / en 下跑（期望文案取自 client 的字符串表）----
+// 语言判定读 <html lang>（DSH 的 LocaleRuntime 会同步它）；这里直接切 document.documentElement.lang。
+const T = clientExports.__test || {};
+const L = (key, vars) => T.t(key, vars);
+const has = (html, text) => html.includes(escHtml(text));
+// 数据原文（fixture 里的 LiveBench notes / 宿主 warnings）不属于界面文案，英文扫描时剔除
+const dataText = [...(snapshot.livebench.notes || []), ...usageFixture.warnings];
+const DRAWER_DETAILS = [
+  { source: 'arena', row: snapshot.arena.rows[0] },
+  { source: 'aa', row: snapshot.aa.models[0] },
+  { source: 'livebench', row: snapshot.livebench.rows[0], livebench: snapshot.livebench },
+  { source: 'week', row: snapshot.usage.weekly[0] },
+  { source: 'share', row: (snapshot.usage.marketShare || [])[0] },
+].filter((d) => d.row);
 
-// ---- P0-02 回归：真正渲染 aa tab（bundled 净化后 aa=null；以及空数组/异常类型），确保不崩 ----
-const aaNullSnapshot = JSON.parse(JSON.stringify(snapshot));
-aaNullSnapshot.aa = null;
-const aaEmptySnapshot = JSON.parse(JSON.stringify(snapshot));
-aaEmptySnapshot.aa = { asOf: null, models: [], stale: false };
-const aaStringSnapshot = JSON.parse(JSON.stringify(snapshot));
-aaStringSnapshot.aa = 'oops';
-const arenaBadSnapshot = JSON.parse(JSON.stringify(snapshot));
-arenaBadSnapshot.arena = { asOf: null, totalModels: 0, rows: 'oops', stale: false };
-const panelAaNull = renderPanelCustom('aa', aaNullSnapshot);
-const panelAaEmpty = renderPanelCustom('aa', aaEmptySnapshot);
-const panelAaString = renderPanelCustom('aa', aaStringSnapshot);
-const panelArenaBad = renderPanelCustom('arena', arenaBadSnapshot);
+function renderAll() {
+  const out = {};
+  out.arena = renderPanel('arena');
+  out.aa = renderPanel('aa');
+  out.local = renderPanel('local');
+  out.livebench = renderPanel('livebench');
+  out.week = renderPanel('week');
+  out.month = renderPanel('month');
+  out.share = renderPanel('share');
 
-// ---- O1：costCoverage=0 且无已定价模型时，不得显示「定价覆盖 0%」----
-const zeroCoverageUsage = JSON.parse(JSON.stringify(usageFixture));
-for (const key of Object.keys(zeroCoverageUsage.ranges)) {
-  zeroCoverageUsage.ranges[key].costCoverage = 0;
-  zeroCoverageUsage.ranges[key].metrics.estimatedCostUsd = null;
+  // 空态：bundled 快照（livebench=null + livebench-data 标记 runtime-fetch-only + lastSuccessMs=null）
+  // 验证：能力榜空态文案 / 状态条「待联网更新」措辞 / 页头「内置快照 · 等待联网更新」
+  const savedLivebench = snapshot.livebench;
+  const savedSources = snapshot.sources;
+  snapshot.livebench = null;
+  snapshot.sources = {
+    ...snapshot.sources,
+    'livebench-data': { url: 'https://livebench.ai/', ok: false, error: 'bundled snapshot excludes LiveBench data (runtime fetch only)' },
+  };
+  const bundledMeta = { ...metaFixture, bundled: true, lastSuccessMs: null };
+  out.livebenchEmpty = renderPanelCustom('livebench', snapshot, usageFixture, bundledMeta);
+  out.bundledFetchedAt = snapshot.fetchedAt;
+  snapshot.livebench = savedLivebench;
+  snapshot.sources = savedSources;
+
+  // ---- P0-02 回归：真正渲染 aa tab（bundled 净化后 aa=null；以及空数组/异常类型），确保不崩 ----
+  const aaNullSnapshot = JSON.parse(JSON.stringify(snapshot));
+  aaNullSnapshot.aa = null;
+  const aaEmptySnapshot = JSON.parse(JSON.stringify(snapshot));
+  aaEmptySnapshot.aa = { asOf: null, models: [], stale: false };
+  const aaStringSnapshot = JSON.parse(JSON.stringify(snapshot));
+  aaStringSnapshot.aa = 'oops';
+  const arenaBadSnapshot = JSON.parse(JSON.stringify(snapshot));
+  arenaBadSnapshot.arena = { asOf: null, totalModels: 0, rows: 'oops', stale: false };
+  out.aaNull = renderPanelCustom('aa', aaNullSnapshot);
+  out.aaEmpty = renderPanelCustom('aa', aaEmptySnapshot);
+  out.aaString = renderPanelCustom('aa', aaStringSnapshot);
+  out.arenaBad = renderPanelCustom('arena', arenaBadSnapshot);
+
+  // ---- O1：costCoverage=0 且无已定价模型时，不得显示「定价覆盖 0%」----
+  const zeroCoverageUsage = JSON.parse(JSON.stringify(usageFixture));
+  for (const key of Object.keys(zeroCoverageUsage.ranges)) {
+    zeroCoverageUsage.ranges[key].costCoverage = 0;
+    zeroCoverageUsage.ranges[key].metrics.estimatedCostUsd = null;
+  }
+  zeroCoverageUsage.costCoverage = 0;
+  zeroCoverageUsage.totals.estimatedCostUsd = null;
+  out.zeroCoverage = renderPanelCustom('local', snapshot, zeroCoverageUsage);
+
+  // ---- P1-13：host 最近一次失败要可见（meta.lastError / meta.lastWriteError 横幅）----
+  const errorMeta = { ...metaFixture, lastError: { message: 'demo offline', at: '2026-11-01T00:00:00.000Z' }, lastWriteError: null };
+  const writeErrorMeta = { ...metaFixture, lastError: null, lastWriteError: { message: 'demo write fail', at: '2026-11-01T00:00:00.000Z' } };
+  out.metaError = renderPanelCustom('arena', snapshot, usageFixture, errorMeta);
+  out.writeError = renderPanelCustom('arena', snapshot, usageFixture, writeErrorMeta);
+
+  // 明细抽屉：各来源各渲染一次（静态渲染，不跑动效）
+  out.drawers = DRAWER_DETAILS.map((detail) => ReactDOMServer.renderToStaticMarkup(
+    React.createElement(T.RowDetailDrawer, { detail, onClose() {}, snapshot, usage: usageFixture })));
+  return out;
 }
-zeroCoverageUsage.costCoverage = 0;
-zeroCoverageUsage.totals.estimatedCostUsd = null;
-const panelZeroCoverage = renderPanelCustom('local', snapshot, zeroCoverageUsage);
 
-// ---- P1-13：host 最近一次失败要可见（meta.lastError / meta.lastWriteError 横幅）----
-const errorMeta = { ...metaFixture, lastError: { message: 'demo offline', at: '2026-11-01T00:00:00.000Z' }, lastWriteError: null };
-const writeErrorMeta = { ...metaFixture, lastError: null, lastWriteError: { message: 'demo write fail', at: '2026-11-01T00:00:00.000Z' } };
-const panelMetaError = renderPanelCustom('arena', snapshot, usageFixture, errorMeta);
-const panelWriteError = renderPanelCustom('arena', snapshot, usageFixture, writeErrorMeta);
-
-console.log('\nicon html:', iconHtml.slice(0, 220), '...');
-console.log('panel bytes:', { arena: panelHtml.length, local: panelLocal.length, livebench: panelLivebench.length, livebenchEmpty: panelLivebenchEmpty.length });
-// 输出物写到临时目录，避免污染工作区与仓库
-const outDir = mkdtempSync(join(tmpdir(), 'dsh-model-rank-validation-'));
-writeFileSync(join(outDir, 'dsh-model-rank-panel.html'), panelHtml, 'utf8');
-writeFileSync(join(outDir, 'dsh-model-rank-panel-local.html'), panelLocal, 'utf8');
-writeFileSync(join(outDir, 'dsh-model-rank-panel-livebench.html'), panelLivebench, 'utf8');
-
-// ---- 关键断言（原有断言全部保留）----
-const checks = [
-  ['根容器', panelHtml.includes('mrr-root')],
-  ['Arena 对战 tab', panelHtml.includes('Arena 对战')],
-  ['Arena Score 列', panelHtml.includes('Arena Score')],
-  ['已接入徽标（运行时 fixture 带 local）', panelHtml.includes('已接入')],
-  ['刷新数据按钮', panelHtml.includes('刷新数据')],
-  ['榜单截点（snapshot.usage.asOf）', panelHtml.includes(snapshot.usage?.asOf || '用量截点')],
-  ['综合智能 tab', panelHtml.includes('综合智能')],
-  ['能力榜 tab', panelHtml.includes('能力榜')],
-  ['OpenRouter 周 tab', panelHtml.includes('OpenRouter 周')],
-  ['市场份额 tab', panelHtml.includes('市场份额')],
-  // v0.2.0 回归：市场份额行必须同时保留布局类 .mrr-share 与可点击类 .mrr-row-clickable
-  // （rowOpenProps 的 className 曾覆盖基础类，导致行退化为块级堆叠、份额条消失）
-  ['市场份额行保留布局类（mrr-share + mrr-row-clickable 并存）', panelShare.includes('mrr-share mrr-row-clickable')],
-  ['市场份额行含份额条与数值', panelShare.includes('mrr-sharebar') && panelShare.includes('mrr-shareval')],
-  ['市场份额行不再退化为纯块级（无裸 mrr-share 行）', !panelShare.includes('class="mrr-share"')],
-  ['本机接入 tab', panelHtml.includes('本机接入')],
-  ['仅看已接入 chip', panelHtml.includes('仅看已接入')],
-  ['数据源状态条', panelHtml.includes('mrr-srcbar') && panelHtml.includes('LMArena')],
-  ['表头排序 aria-sort', panelHtml.includes('aria-sort=')],
-  ['排序箭头占位可点击表头', panelHtml.includes('mrr-th-sort')],
-  ['CSV 导出按钮（榜单）', panelHtml.includes('导出 CSV')],
-  ['明细抽屉入口可点击行', panelHtml.includes('mrr-row-clickable')],
-  ['能力榜 release 徽标', panelLivebench.includes('LiveBench 2.0') && panelLivebench.includes('2026-10-25')],
-  ['能力榜类别 chips', panelLivebench.includes('Long Agentic') && panelLivebench.includes('Coding') && panelLivebench.includes('综合')],
-  ['能力榜热格（7 类）', (panelLivebench.match(/mrr-lb-heat/g) || []).length >= lbCategories.length],
-  ['能力榜权重 tooltip', panelLivebench.includes('权重')],
-  ['能力榜来源署名', panelLivebench.includes('livebench.ai')],
-  ['能力榜空态（livebench=null）', panelLivebenchEmpty.includes('暂无能力榜数据') && panelLivebenchEmpty.includes('内置快照不含第三方数据')],
-  ['能力榜内置快照状态条措辞（待联网更新）', panelLivebenchEmpty.includes('待联网更新')],
-  ['bundled 页头文案（内置快照 · 等待联网更新）', panelLivebenchEmpty.includes('等待联网更新')],
-  ['本机用量标题', panelLocal.includes('本机用量')],
-  ['用量 KPI 四口径', panelLocal.includes('今日') && panelLocal.includes('近 7 天') && panelLocal.includes('近 30 天') && panelLocal.includes('累计')],
-  ['用量 KPI sparkline', panelLocal.includes('mrr-usage-spark') && panelLocal.includes('<polyline')],
-  ['用量费用估算 + 覆盖度文案', panelLocal.includes('估算') && panelLocal.includes('覆盖')],
-  ['我的模型用量排行', panelLocal.includes('我的模型用量排行')],
-  ['provider 分布', panelLocal.includes('渠道用量分布')],
-  ['近 14 天趋势 SVG', panelLocal.includes('近 14 天趋势') && panelLocal.includes('<svg')],
-  ['账户余额 / 套餐窗口', panelLocal.includes('账户余额 / 套餐窗口')],
-  ['账户凭据三态文案', panelLocal.includes('无凭据')],
-  ['接入清单', panelLocal.includes('接入清单')],
-  ['用量页不伪造缺失（—）', panelLocal.includes('>—<') || panelLocal.includes('>—')],
-  // ---- 结构与 a11y（设计稿阶段 B 的稳定契约）----
-  ['tablist role', panelHtml.includes('role="tablist"') && panelHtml.includes('aria-label="榜单切换"')],
-  ['tab aria-selected', panelHtml.includes('role="tab"') && panelHtml.includes('aria-selected="true"')],
-  ['tabpanel role/labelledby', panelHtml.includes('role="tabpanel"') && panelHtml.includes('aria-labelledby=')],
-  ['数据源状态条 role=status', panelHtml.includes('role="status"') && panelHtml.includes('aria-live="polite"')],
-  ['已接入徽标结构化断言', panelHtml.includes('data-kind="local"')],
-  // ---- P0-02：aa tab 三态不得崩溃且有明确空态 ----
-  ['aa=null 点综合智能不崩', panelAaNull.includes('mrr-root') && panelAaNull.includes('暂无综合智能数据')],
-  ['aa=models[] 空态', panelAaEmpty.includes('暂无综合智能数据')],
-  ['aa 类型异常不崩（降级空态）', panelAaString.includes('暂无综合智能数据')],
-  ['arena.rows 非数组降级不崩', panelArenaBad.includes('mrr-root') && panelArenaBad.includes('Arena 对战')],
-  // ---- O1：0 覆盖语义不得误导 ----
-  ['O1 无定价不显示“定价覆盖 0%”', panelZeroCoverage.includes('需联网刷新后估算') && !panelZeroCoverage.includes('定价覆盖 0%')],
-  // ---- P1-13：错误可见性 ----
-  ['P1-13 数据源刷新失败可见', panelMetaError.includes('数据源刷新失败：demo offline') && panelMetaError.includes('role="status"')],
-  ['P1-13 快照写入失败可见', panelWriteError.includes('快照写入失败：demo write fail')],
-  // ---- LB-19：LiveBench 官方口径矛盾说明 ----
-  ['LiveBench 官方口径矛盾说明', panelLivebench.includes('等权') && panelLivebench.includes('加权') && panelLivebench.includes('官方 notes')],
-];
 const failed = [];
-for (const [name, ok] of checks) {
-  if (!ok) failed.push(name);
-  console.log(`${ok ? '√' : '×'} ${name}`);
+const iconHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(icon.Component, { size: 16, active: false }));
+for (const lang of LOCALES) {
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  if (T.currentLang() !== lang) throw new Error(`<html lang> 切换到 ${lang} 后 currentLang() 应为 ${lang}，实际 ${T.currentLang()}`);
+  const P = renderAll();
+  const panelHtml = P.arena;
+  const panelLocal = P.local;
+  const panelLivebench = P.livebench;
+  const panelShare = P.share;
+  if (lang === 'zh') {
+    console.log('\nicon html:', iconHtml.slice(0, 220), '...');
+    console.log('panel bytes:', { arena: panelHtml.length, local: panelLocal.length, livebench: panelLivebench.length, livebenchEmpty: P.livebenchEmpty.length });
+    // 输出物写到临时目录，避免污染工作区与仓库
+    const outDir = mkdtempSync(join(tmpdir(), 'dsh-model-rank-validation-'));
+    writeFileSync(join(outDir, 'dsh-model-rank-panel.html'), panelHtml, 'utf8');
+    writeFileSync(join(outDir, 'dsh-model-rank-panel-local.html'), panelLocal, 'utf8');
+    writeFileSync(join(outDir, 'dsh-model-rank-panel-livebench.html'), panelLivebench, 'utf8');
+  }
+  const bundledNote = L('head.bundledNote', { gen: P.bundledFetchedAt ? L('head.bundledGen', { when: T.relTime(P.bundledFetchedAt) }) : '' });
+
+  // ---- 关键断言（原有断言全部保留，文案按当前语言取字符串表）----
+  const checks = [
+    ['根容器', panelHtml.includes('mrr-root')],
+    ['Arena 对战 tab', has(panelHtml, L('tab.arena'))],
+    ['Arena Score 列', panelHtml.includes('Arena Score')],
+    ['已接入徽标（运行时 fixture 带 local）', has(panelHtml, L('common.connected'))],
+    ['刷新数据按钮', has(panelHtml, L('head.refresh'))],
+    ['榜单截点（snapshot.usage.asOf）', panelHtml.includes(snapshot.usage?.asOf || 'usage-as-of')],
+    ['综合智能 tab', has(panelHtml, L('tab.aa'))],
+    ['能力榜 tab', has(panelHtml, L('tab.livebench'))],
+    ['OpenRouter 周 tab', has(panelHtml, L('tab.week'))],
+    ['市场份额 tab', has(panelHtml, L('tab.share'))],
+    // v0.2.0 回归：市场份额行必须同时保留布局类 .mrr-share 与可点击类 .mrr-row-clickable
+    // （rowOpenProps 的 className 曾覆盖基础类，导致行退化为块级堆叠、份额条消失）
+    ['市场份额行保留布局类（mrr-share + mrr-row-clickable 并存）', panelShare.includes('mrr-share mrr-row-clickable')],
+    ['市场份额行含份额条与数值', panelShare.includes('mrr-sharebar') && panelShare.includes('mrr-shareval')],
+    ['市场份额行不再退化为纯块级（无裸 mrr-share 行）', !panelShare.includes('class="mrr-share"')],
+    ['本机接入 tab', has(panelHtml, L('tab.local'))],
+    ['仅看已接入 chip', has(panelHtml, L('panel.onlyLocal'))],
+    ['数据源状态条', panelHtml.includes('mrr-srcbar') && panelHtml.includes('LMArena')],
+    ['表头排序 aria-sort', panelHtml.includes('aria-sort=')],
+    ['排序箭头占位可点击表头', panelHtml.includes('mrr-th-sort')],
+    ['CSV 导出按钮（榜单）', has(panelHtml, L('export.button'))],
+    ['明细抽屉入口可点击行', panelHtml.includes('mrr-row-clickable')],
+    ['能力榜 release 徽标', panelLivebench.includes('LiveBench 2.0') && panelLivebench.includes('2026-10-25')],
+    ['能力榜类别 chips', panelLivebench.includes('Long Agentic') && panelLivebench.includes('Coding') && has(panelLivebench, L('lb.overallChip'))],
+    ['能力榜热格（7 类）', (panelLivebench.match(/mrr-lb-heat/g) || []).length >= lbCategories.length],
+    ['能力榜权重 tooltip', has(panelLivebench, L('lb.catChip.title', { name: 'Long Agentic', w: 2 }))],
+    ['能力榜来源署名', panelLivebench.includes('livebench.ai')],
+    ['能力榜空态（livebench=null）', has(P.livebenchEmpty, L('lb.empty')) && has(P.livebenchEmpty, L('lb.emptyBody'))],
+    ['能力榜内置快照状态条措辞（待联网更新）', has(P.livebenchEmpty, L('src.pendingBundled'))],
+    ['bundled 页头文案（内置快照 · 等待联网更新）', has(P.livebenchEmpty, bundledNote)],
+    ['本机用量标题', has(panelLocal, L('usage.title'))],
+    ['用量 KPI 四口径', ['today', 'd7', 'd30', 'all'].every((id) => has(panelLocal, L(`range.${id}`))) && has(panelLocal, L('usage.ofAll', { pct: '13%' }))],
+    ['用量 KPI sparkline', panelLocal.includes('mrr-usage-spark') && panelLocal.includes('<polyline')],
+    ['用量费用估算 + 覆盖度文案', has(panelLocal, L('usage.estValue', { cost: '$2.40' })) && has(panelLocal, L('cov.partial', { pct: '75%' }))],
+    ['我的模型用量排行', has(panelLocal, L('usage.myRanking'))],
+    ['provider 分布', has(panelLocal, L('usage.byChannel'))],
+    ['近 14 天趋势 SVG', has(panelLocal, L('usage.trend')) && panelLocal.includes('<svg')],
+    ['账户余额 / 套餐窗口', has(panelLocal, L('acct.title'))],
+    ['账户凭据三态文案', has(panelLocal, L('acct.none')) && has(panelLocal, L('acct.noCredential'))],
+    ['接入清单', has(panelLocal, L('local.inventory'))],
+    ['用量页不伪造缺失（—）', panelLocal.includes('>—<') || panelLocal.includes('>—')],
+    // ---- 结构与 a11y（设计稿阶段 B 的稳定契约）----
+    ['tablist role', panelHtml.includes('role="tablist"') && panelHtml.includes(`aria-label="${escHtml(L('panel.tablist'))}"`)],
+    ['tab aria-selected', panelHtml.includes('role="tab"') && panelHtml.includes('aria-selected="true"')],
+    ['tabpanel role/labelledby', panelHtml.includes('role="tabpanel"') && panelHtml.includes('aria-labelledby=')],
+    ['数据源状态条 role=status', panelHtml.includes('role="status"') && panelHtml.includes('aria-live="polite"')],
+    ['已接入徽标结构化断言', panelHtml.includes('data-kind="local"')],
+    ['面板根节点 lang 与界面语言一致', panelHtml.includes(`lang="${lang === 'en' ? 'en' : 'zh-CN'}"`)],
+    // ---- P0-02：aa tab 三态不得崩溃且有明确空态 ----
+    ['aa=null 点综合智能不崩', P.aaNull.includes('mrr-root') && has(P.aaNull, L('aa.empty'))],
+    ['aa=models[] 空态', has(P.aaEmpty, L('aa.empty'))],
+    ['aa 类型异常不崩（降级空态）', has(P.aaString, L('aa.empty'))],
+    ['arena.rows 非数组降级不崩', P.arenaBad.includes('mrr-root') && has(P.arenaBad, L('tab.arena'))],
+    // ---- O1：0 覆盖语义不得误导 ----
+    ['O1 无定价不显示“定价覆盖 0%”', has(P.zeroCoverage, L('cov.needRefresh')) && !has(P.zeroCoverage, L('cov.partial.tag', { pct: '0%' }))],
+    // ---- P1-13：错误可见性 ----
+    ['P1-13 数据源刷新失败可见', has(P.metaError, L('panel.metaError', { message: 'demo offline' })) && P.metaError.includes('role="status"')],
+    ['P1-13 快照写入失败可见', has(P.writeError, L('panel.writeError', { message: 'demo write fail' }))],
+    // ---- LB-19：LiveBench 官方口径矛盾说明 ----
+    ['LiveBench 官方口径矛盾说明', has(panelLivebench, L('lb.notesHint')) && has(panelLivebench, L('lb.foot'))
+      && has(panelLivebench, L('lb.sub', { overall: L('lb.subOverallSep') + snapshot.livebench.overall }))],
+    // ---- 明细抽屉：各来源都能渲染，关闭按钮可读 ----
+    ['明细抽屉各来源渲染', P.drawers.length >= 4 && P.drawers.every((html) => html.includes('role="dialog"') && has(html, L('drawer.close')))],
+  ];
+  // 英文界面：除数据原文外不得残留中日韩字符（模型/厂商名来自数据，fixture 里均为 ASCII）
+  if (lang === 'en') {
+    const pages = Object.entries(P).filter(([, v]) => typeof v === 'string' && v.startsWith('<'))
+      .concat(P.drawers.map((html, i) => [`drawer:${DRAWER_DETAILS[i].source}`, html]));
+    for (const [name, html] of pages) {
+      const leftovers = cjkSnippets(html, dataText);
+      checks.push([`英文界面无中文残留：${name}`, leftovers.length === 0]);
+      if (leftovers.length) console.log(`  [${name}] 残留：`, leftovers.slice(0, 5));
+    }
+  }
+  console.log(`\n== 界面语言 ${lang} ==`);
+  for (const [name, ok] of checks) {
+    if (!ok) failed.push(`[${lang}] ${name}`);
+    console.log(`${ok ? '√' : '×'} [${lang}] ${name}`);
+  }
 }
+document.documentElement.lang = 'zh-CN';
 
 // ---- 纯函数单元断言（通过 client bundle 的 __test 出口；P1-04/LB-05/排序稳定性）----
-const T = clientExports.__test || {};
 const unitFailures = [];
 let unitTotal = 0;
 function unit(name, fn) {
@@ -413,7 +467,7 @@ unit('排序：相等值稳定（保持原序）', () => {
 });
 unit('O1 costCoverage=0 无价格→提示文案', () => {
   const info = T.costCoverageInfo({ estimatedCostUsd: null }, 0);
-  return !!info && info.kind === 'none' && /需联网刷新后估算|暂无可定价模型/.test(info.text);
+  return !!info && info.kind === 'none' && (info.text === T.t('cov.needRefresh') || info.text === T.t('cov.noPriced'));
 });
 unit('P1-05 刷新四态映射', () => {
   return T.refreshFeedback({ reason: 'throttled' }).type === 'throttled'
@@ -435,6 +489,85 @@ unit('P1-14 marketShare 仅看已接入过滤', () => {
     && T.filterShareRows(rows, 'demo b', false).length === 1;
 });
 
+// ---- 界面语言（i18n）----
+const placeholders = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+unit('i18n zh/en 键集合一致', () => {
+  const zh = Object.keys(T.STRINGS.zh).sort();
+  const en = Object.keys(T.STRINGS.en).sort();
+  const missing = zh.filter((k) => !(k in T.STRINGS.en)).concat(en.filter((k) => !(k in T.STRINGS.zh)));
+  if (missing.length) throw new Error('缺键：' + missing.join(', '));
+  return zh.length > 100;
+});
+unit('i18n zh/en 占位符一致', () => {
+  const bad = Object.keys(T.STRINGS.zh).filter((k) => placeholders(T.STRINGS.zh[k]) !== placeholders(T.STRINGS.en[k]));
+  if (bad.length) throw new Error('占位符不一致：' + bad.join(', '));
+  return true;
+});
+unit('i18n 英文表不含中日韩字符', () => {
+  const bad = Object.entries(T.STRINGS.en).filter(([, v]) => CJK_RE.test(v)).map(([k]) => k);
+  if (bad.length) throw new Error(bad.join(', '));
+  return true;
+});
+unit('i18n langFromTag：zh* → zh，其它 → en，空 → null', () => T.langFromTag('zh-CN') === 'zh' && T.langFromTag('zh_TW') === 'zh'
+  && T.langFromTag('ZH') === 'zh' && T.langFromTag('en-US') === 'en' && T.langFromTag('ja') === 'en' && T.langFromTag('') === null && T.langFromTag(null) === null);
+unit('i18n t() 插值与缺键回退', () => {
+  document.documentElement.lang = 'en';
+  const ok = T.t('common.rowsTotal', { n: 3 }) === '3 rows' && T.t('no.such.key') === 'no.such.key' && T.t('arena.subtitle', { total: 1 }) === '1 rows · showing {shown}';
+  document.documentElement.lang = 'zh-CN';
+  return ok && T.t('common.rowsTotal', { n: 3 }) === '共 3 行';
+});
+unit('i18n 判定顺序：宿主 locale 服务 > <html lang> > navigator > 默认中文', () => {
+  const saved = document.documentElement.lang;
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    let active = 'en';
+    const listeners = new Set();
+    const svc = { getSnapshot: () => ({ active, revision: 0 }), subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+    document.documentElement.lang = 'zh-CN';
+    const detach = T.attachLocaleService(svc);
+    const step1 = T.currentLang() === 'en';            // 服务优先于 <html lang>
+    active = 'zh';
+    listeners.forEach((fn) => fn());
+    const step2 = T.currentLang() === 'zh';            // 跟随服务切换
+    active = 'ja';
+    const step3 = T.currentLang() === 'en';            // 未覆盖语言回退英文
+    detach();
+    const step4 = T.currentLang() === 'zh' && listeners.size === 0; // 解绑后回到 <html lang>，并退订
+    document.documentElement.lang = '';
+    Object.defineProperty(globalThis, 'navigator', { value: { languages: ['en-GB'], language: 'en-GB' }, configurable: true, writable: true });
+    const step5 = T.currentLang() === 'en';            // <html lang> 为空 → navigator
+    Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
+    const step6 = T.currentLang() === 'zh';            // 都没有 → 中文
+    return step1 && step2 && step3 && step4 && step5 && step6;
+  } finally {
+    if (navDesc) Object.defineProperty(globalThis, 'navigator', navDesc); else delete globalThis.navigator;
+    document.documentElement.lang = saved;
+  }
+});
+unit('i18n 宿主 locale 服务异常时不抛错、退回 <html lang>', () => {
+  const detach = T.attachLocaleService({ getSnapshot() { throw new Error('boom'); }, subscribe() { throw new Error('boom'); } });
+  try { return T.currentLang() === 'zh'; } finally { detach(); }
+});
+unit('i18n 数字/日期随语言：票数 万 / K，刷新反馈文案', () => {
+  document.documentElement.lang = 'en';
+  const en = T.fmtVotes(12345) === '12.3K' && T.fmtVotes(4567) === '4,567' && T.fmtPrice(0) === 'Free'
+    && T.refreshFeedback({ reason: 'busy' }).message === T.STRINGS.en['refresh.busy']
+    && /^[A-Z][a-z]{2} \d{1,2}$/.test(T.relTime(new Date(Date.now() - 3 * 86400e3).toISOString()));
+  document.documentElement.lang = 'zh-CN';
+  const zh = T.fmtVotes(12345) === '1.2万' && T.fmtVotes(4567) === '4567' && T.fmtPrice(0) === '免费'
+    && T.refreshFeedback({ reason: 'busy' }).message === T.STRINGS.zh['refresh.busy']
+    && /^\d{1,2}月\d{1,2}日$/.test(T.relTime(new Date(Date.now() - 3 * 86400e3).toISOString()));
+  return en && zh;
+});
+unit('侧栏入口 label 随语言求值（函数形式）', () => {
+  const label = icon.options.label;
+  if (typeof label !== 'function') return false;
+  document.documentElement.lang = 'en';
+  const en = label();
+  document.documentElement.lang = 'zh-CN';
+  return en === 'Model Rank' && label() === '模型排行';
+});
+
 const allFailed = failed.concat(unitFailures);
 if (allFailed.length) throw new Error(`渲染/单元断言失败：${allFailed.join('、')}`);
-console.log(`\n√ 全部断言通过（结构 ${checks.length} 项 + 纯函数 ${unitTotal} 项）：7 tab / 能力榜 / 本机用量 / 排序·CSV·状态条 / 空态 / aa 回归 / O1 / LB-19`);
+console.log(`\n√ 全部断言通过（zh/en 两种界面语言 × 结构断言 + 英文无中文残留 + 纯函数 ${unitTotal} 项）：7 tab / 能力榜 / 本机用量 / 排序·CSV·状态条 / 空态 / aa 回归 / O1 / LB-19 / 抽屉 / i18n`);
