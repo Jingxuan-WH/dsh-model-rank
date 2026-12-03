@@ -162,7 +162,8 @@ const usageFixture = {
   ],
   inventory: { models: 3, providers: ['demo-1', 'demo-2'] },
   costCoverage: 0.75,
-  warnings: ['demo：1 个会话文件解析失败，已跳过（不影响其余统计）。'],
+  // 第 1 条是认不出的句子（按数据原样显示）；后两条是宿主 lib/usage.js 的真实句式，英文界面必须被翻译
+  warnings: ['demo：1 个会话文件解析失败，已跳过（不影响其余统计）。', '2 个会话文件解析失败（坏帧 / 被占用），已跳过且不影响其它文件', '快照里没有可匹配的 Artificial Analysis 价格数据，费用无法估算（联网刷新后自动恢复）'],
 };
 
 // ---- window.__ModuleLoader__ 队列壳 + localStorage/document 桩 ----
@@ -244,7 +245,7 @@ const T = clientExports.__test || {};
 const L = (key, vars) => T.t(key, vars);
 const has = (html, text) => html.includes(escHtml(text));
 // 数据原文（fixture 里的 LiveBench notes / 宿主 warnings）不属于界面文案，英文扫描时剔除
-const dataText = [...(snapshot.livebench.notes || []), ...usageFixture.warnings];
+const dataText = [...(snapshot.livebench.notes || []), usageFixture.warnings[0]];
 const DRAWER_DETAILS = [
   { source: 'arena', row: snapshot.arena.rows[0] },
   { source: 'aa', row: snapshot.aa.models[0] },
@@ -303,8 +304,8 @@ function renderAll() {
   out.zeroCoverage = renderPanelCustom('local', snapshot, zeroCoverageUsage);
 
   // ---- P1-13：host 最近一次失败要可见（meta.lastError / meta.lastWriteError 横幅）----
-  const errorMeta = { ...metaFixture, lastError: { message: 'demo offline', at: '2026-11-01T00:00:00.000Z' }, lastWriteError: null };
-  const writeErrorMeta = { ...metaFixture, lastError: null, lastWriteError: { message: 'demo write fail', at: '2026-11-01T00:00:00.000Z' } };
+  const errorMeta = { ...metaFixture, lastError: { message: '全部数据源抓取失败，已保留旧快照并标记「数据源待更新」', at: '2026-11-01T00:00:00.000Z' }, lastWriteError: null };
+  const writeErrorMeta = { ...metaFixture, lastError: null, lastWriteError: { message: '快照写盘失败：EACCES demo', at: '2026-11-01T00:00:00.000Z' } };
   out.metaError = renderPanelCustom('arena', snapshot, usageFixture, errorMeta);
   out.writeError = renderPanelCustom('arena', snapshot, usageFixture, writeErrorMeta);
 
@@ -391,13 +392,14 @@ for (const lang of LOCALES) {
     ['aa 类型异常不崩（降级空态）', has(P.aaString, L('aa.empty'))],
     ['arena.rows 非数组降级不崩', P.arenaBad.includes('mrr-root') && has(P.arenaBad, L('tab.arena'))],
     // ---- O1：0 覆盖语义不得误导 ----
-    ['O1 无定价不显示“定价覆盖 0%”', has(P.zeroCoverage, L('cov.needRefresh')) && !has(P.zeroCoverage, L('cov.partial.tag', { pct: '0%' }))],
+    ['O1 无定价不显示“定价覆盖 0%”', has(P.zeroCoverage, L('cov.needRefresh.tag')) && !has(P.zeroCoverage, L('cov.partial.tag', { pct: '0%' }))],
     // ---- P1-13：错误可见性 ----
-    ['P1-13 数据源刷新失败可见', has(P.metaError, L('panel.metaError', { message: 'demo offline' })) && P.metaError.includes('role="status"')],
-    ['P1-13 快照写入失败可见', has(P.writeError, L('panel.writeError', { message: 'demo write fail' }))],
+    ['P1-13 数据源刷新失败可见（宿主句式已本地化）', has(P.metaError, L('panel.metaError', { message: L('host.allSourcesFailed') })) && P.metaError.includes('role="status"')],
+    ['P1-13 快照写入失败可见且不重复前缀', has(P.writeError, L('panel.writeError', { message: 'EACCES demo' })) && !P.writeError.includes('快照写盘失败')],
+    ['宿主用量 warnings 按句式本地化', has(P.local, L('host.parseFailed', { n: 2 })) && has(P.local, L('host.noAaPrices'))],
     // ---- LB-19：LiveBench 官方口径矛盾说明 ----
     ['LiveBench 官方口径矛盾说明', has(panelLivebench, L('lb.notesHint')) && has(panelLivebench, L('lb.foot'))
-      && has(panelLivebench, L('lb.sub', { overall: L('lb.subOverallSep') + snapshot.livebench.overall }))],
+      && has(panelLivebench, L('lb.sub', { overall: T.lbMethodSuffix(snapshot.livebench.overall) }))],
     // ---- 明细抽屉：各来源都能渲染，关闭按钮可读 ----
     ['明细抽屉各来源渲染', P.drawers.length >= 4 && P.drawers.every((html) => html.includes('role="dialog"') && has(html, L('drawer.close')))],
   ];
@@ -559,6 +561,35 @@ unit('i18n 数字/日期随语言：票数 万 / K，刷新反馈文案', () => 
     && /^\d{1,2}月\d{1,2}日$/.test(T.relTime(new Date(Date.now() - 3 * 86400e3).toISOString()));
   return en && zh;
 });
+unit('宿主句式：中文表与 lib/usage.js / lib/index.js 原句一致', () => {
+  const hostSource = ['usage.js', 'index.js'].map((f) => readFileSync(new URL(`../lib/${f}`, import.meta.url), 'utf8')).join('\n');
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const missing = Object.keys(T.STRINGS.zh).filter((k) => k.startsWith('host.') && k !== 'host.writeFailed').filter((k) => {
+    const pattern = T.STRINGS.zh[k].split(/\{\w+\}/).map(esc).join('\\$\\{[^}]+\\}');
+    return !new RegExp(pattern).test(hostSource);
+  });
+  if (missing.length) throw new Error('宿主已改句式，需同步 HOST_TEXT / host.* 文案：' + missing.join(', '));
+  return /快照写盘失败：\$\{/.test(hostSource);
+});
+unit('宿主句式：中文原样、英文翻译、认不出的原样', () => {
+  const vars = { n: '3', ms: '1500', dir: '/tmp/demo', error: 'EACCES' };
+  const keys = Object.keys(T.STRINGS.zh).filter((k) => k.startsWith('host.') && k !== 'host.writeFailed');
+  const bad = [];
+  for (const k of keys) {
+    document.documentElement.lang = 'zh-CN';
+    const sample = T.t(k, vars);
+    if (T.hostText(sample) !== sample) bad.push(`zh:${k}`);
+    document.documentElement.lang = 'en';
+    if (T.hostText(sample) !== T.t(k, vars)) bad.push(`en:${k}`);
+  }
+  document.documentElement.lang = 'en';
+  const writeEn = T.hostText('快照写盘失败：EACCES') === 'EACCES' && T.hostText('something else') === 'something else';
+  document.documentElement.lang = 'zh-CN';
+  if (bad.length) throw new Error(bad.join(', '));
+  return writeEn && T.hostText('快照写盘失败：EACCES') === 'EACCES' && T.hostText(null) === '';
+});
+unit('LiveBench 口径后缀：weighted-mean 不重复、equal-mean 用文案', () => T.lbMethodSuffix('weighted-mean') === '' && T.lbMethodSuffix(null) === ''
+  && T.lbMethodSuffix('equal-mean') === T.t('lb.subOverallSep') + T.t('lb.method.equal') && T.lbMethodSuffix('x') === T.t('lb.subOverallSep') + 'x');
 unit('侧栏入口 label 随语言求值（函数形式）', () => {
   const label = icon.options.label;
   if (typeof label !== 'function') return false;
