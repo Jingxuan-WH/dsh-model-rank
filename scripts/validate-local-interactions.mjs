@@ -13,7 +13,7 @@ const bucket = {metrics,byModel:rows,byProvider:[]};
 const usage = {totals:metrics,ranges:{today:bucket,d7:bucket,d30:bucket,all:bucket},byDay:[],accounts:[]};
 const snapshot = {version:1,arena:{rows:[]},usage:{weekly:[],month:[],marketShare:[]}};
 const store = new Map();
-globalThis.localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,String(v))};
+globalThis.localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 // documentElement.lang：DSH 把界面语言同步到 <html lang>，下面按 zh / en 各跑一遍
 globalThis.document={getElementById:()=>null,head:{appendChild(){}},createElement:()=>({}),addEventListener(){},removeEventListener(){},visibilityState:'visible',documentElement:{lang:'zh-CN'}};
 globalThis.window={__ModuleLoader__:{load(r){globalThis.registration=r;}}};
@@ -79,6 +79,32 @@ test('each tab retains its own search without carrying a hidden filter into anot
  act(()=>t.root.findAllByType('button').find(n=>n.props['data-tab']==='local').props.onClick());
  assert.equal(t.root.findByType('input').props.value,'Model 499');
  }finally{act(()=>t.unmount());}
+});
+// 多工具用量：按工具筛选替换 KPI / 排行；按工具分布可点选；记住的工具没有用量时退回「全部工具」
+const toolBucket=(total,model)=>({metrics:{totalTokens:total,calls:3,sessions:1},byModel:[{model,display:model,provider:'p',totalTokens:total,calls:3,localRank:1,tools:[]}],byProvider:[],
+ byTool:[{tool:'claude',totalTokens:700,calls:2,share:0.7},{tool:'codex',totalTokens:300,calls:1,share:0.3}]});
+const toolView=(total,model)=>({totals:{totalTokens:total,calls:3,sessions:1},ranges:{today:toolBucket(total,model),d7:toolBucket(total,model),d30:toolBucket(total,model),all:toolBucket(total,model)},byDay:[]});
+const toolUsage={totals:{totalTokens:1000,calls:3,sessions:2},ranges:{today:toolBucket(1000,'mixed-model'),d7:toolBucket(1000,'mixed-model'),d30:toolBucket(1000,'mixed-model'),all:toolBucket(1000,'mixed-model')},
+ byDay:[],accounts:[],views:{claude:toolView(700,'claude-only-model'),codex:toolView(300,'codex-only-model')}};
+const text=(t)=>JSON.stringify(t.toJSON());
+test('tool filter swaps the dashboard to one tool and back',()=>{
+ store.delete('dsh-model-rank:usage-tool');
+ const t=mount(toolUsage);try{
+ assert.ok(text(t).includes('mixed-model'),'all tools by default');
+ const seg=t.root.findAll(n=>n.props&&n.props['aria-label']===L('usage.toolAria'))[0];assert.ok(seg,'tool switch is rendered');
+ act(()=>seg.findAllByType('button').find(b=>b.children.join('').includes(L('tool.codex'))).props.onClick());
+ assert.ok(text(t).includes('codex-only-model'),'ranking follows the chosen tool');
+ assert.equal(cls(t,'mrr-usage-toolrow').length,0,'tool distribution hides while one tool is selected');
+ assert.equal(store.get('dsh-model-rank:usage-tool'),'codex');
+ act(()=>seg.findAllByType('button').find(b=>b.children.join('').includes(L('usage.toolAll'))).props.onClick());
+ assert.ok(text(t).includes('mixed-model'));
+ act(()=>cls(t,'mrr-usage-toolrow').find(n=>n.props['data-tool']==='claude').props.onClick());
+ assert.ok(text(t).includes('claude-only-model'),'clicking a distribution row selects that tool');
+ }finally{act(()=>t.unmount());store.delete('dsh-model-rank:usage-tool');}
+});
+test('a remembered tool without usage falls back to all tools',()=>{
+ store.set('dsh-model-rank:usage-tool','gemini');
+ const t=mount(toolUsage);try{assert.ok(text(t).includes('mixed-model'));}finally{act(()=>t.unmount());store.delete('dsh-model-rank:usage-tool');}
 });
 let failed=0;
 for(const lang of LOCALES){

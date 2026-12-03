@@ -102,6 +102,7 @@ actually run, and where your tokens go.
   shows the **pricing coverage** (share of tokens that could be priced); models without a matched
   public price show `—` (never 0), and no cost estimate appears until the first successful runtime
   fetch. It is an estimate, not your invoice.
+- **Every AI coding tool**: besides DSH's own sessions, the dashboard reads the local logs of Claude Code, Codex CLI, Gemini CLI, Qwen Code and OpenCode (paths under "Privacy"). KPIs, trend and ranking combine all tools by default and can be filtered by tool; a "Usage by tool" section shows the split, and each ranking row names its source tools. Tools that are not installed raise no warning; "Details" marks them "not found". Log formats and dedup rules were informed by the open-source [Tokdash](https://github.com/JingbiaoMei/Tokdash) (MIT); no code was copied.
 - Everything comes from a read-only scan of local session logs — no upload, no network.
 
 ### 3) Shared interactions: sorting / detail drawer / CSV export / source status
@@ -313,7 +314,7 @@ host actually fetches.
 
 **Local usage basis**
 
-- **What is read**: only the local paths listed above (DSH config + session logs). No chat content is
+- **What is read**: only the local paths listed under "Privacy" (DSH config plus the session logs of DSH and the other AI coding tools). No chat content is
   read, nothing is uploaded, and the browser half makes no external requests. See "Privacy".
 - **Token buckets**: uncached input, cache reads, cache writes and output are counted separately;
   `total tokens = the sum of the four`. For the same turn/step, the provisional usage event and the
@@ -323,6 +324,8 @@ host actually fetches.
   with a matched public price are priced; unpriced models show `—` (never 0). The panel shows the
   **pricing coverage** (share of tokens that could be priced). The bundled snapshot excludes AA data,
   so **no cost estimate appears until the first successful runtime fetch**.
+- **Dedup across tools**: Claude Code's repeated streaming writes of one message keep the final one, and a `message.id` seen in several files (subagents, copies) counts once; Codex history copied into a resumed or forked rollout is recognised by session + cumulative usage and counts once; Gemini / Qwen / OpenCode dedupe by message id. Input is always uncached input (Codex, Gemini and Qwen report cache hits inside input; they are subtracted).
+- **Prices follow the snapshot**: cost uses only the Artificial Analysis prices in the leaderboard snapshot, matched with the same model-name normalisation as the boards (vendor prefix, channel suffixes such as `:free`, and date versions removed). A new model is priced as soon as it enters the snapshot, with no plugin update; unmatched models show "no price", stay out of the estimate, and are never priced from a look-alike. The OpenRouter snapshot carries no prices today, so it is not used as a fallback.
 - **Time zone**: local days in **Asia/Shanghai (UTC+8)**; "today" is the current local day, and
   "last 7 / 30 days" include today.
 - **Counting start**: the aggregation covers **every session log the host can read** — including
@@ -339,6 +342,11 @@ The plugin reads local files, so here is the exact boundary:
 |---|---|---|
 | `<DSH_HOME>/profiles/*/cordis.patch.yml` | your configured provider/model list, for "connected" tags | read-only |
 | `<DSH_HOME>/sessions/**/session*.jsonl(.zstd)` | usage events, aggregated into local usage | read-only |
+| `~/.claude/projects/**/*.jsonl` (Claude Code, including `subagents/`; `CLAUDE_CONFIG_DIR` overrides) | `usage` on assistant messages | read-only |
+| `*.jsonl` / `*.jsonl.zst` under `~/.codex/sessions/**` and `~/.codex/archived_sessions/**` (Codex CLI; `CODEX_HOME` overrides) | `token_count` events | read-only |
+| `~/.gemini/tmp/*/chats/session-*.json(l)` (Gemini CLI) | `tokens` on `type: gemini` messages | read-only |
+| `~/.qwen/projects/*/chats/*.jsonl`, `~/.qwen/tmp/*/chats/*.jsonl` (Qwen Code; `QWEN_RUNTIME_DIR` / `QWEN_HOME` override) | `usageMetadata` on assistant records | read-only |
+| `~/.local/share/opencode/opencode.db` (OpenCode, SQLite opened read-only; legacy `storage/message/**/*.json` when there is no database; `XDG_DATA_HOME` overrides) | `tokens` on assistant messages | read-only |
 | `<DSH_HOME>/dsh-usage/provider-snapshots.json` (if present) | provider balance / plan windows (optional) | read-only |
 
 - **No upload**: no telemetry, no login, no server. Aggregates and CSV exports stay on your machine.

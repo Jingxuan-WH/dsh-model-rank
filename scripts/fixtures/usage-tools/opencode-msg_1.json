@@ -1,0 +1,21 @@
+{
+ "id": "msg_1",
+ "sessionID": "ses_1",
+ "role": "assistant",
+ "modelID": "claude-sonnet-5-5",
+ "providerID": "anthropic",
+ "time": {
+  "created": 1793498400000,
+  "completed": 1793498404000
+ },
+ "tokens": {
+  "input": 100,
+  "output": 40,
+  "reasoning": 10,
+  "cache": {
+   "read": 300,
+   "write": 50
+  }
+ },
+ "cost": 0
+}

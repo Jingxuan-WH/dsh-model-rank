@@ -1,0 +1,3 @@
+{"sessionId":"g2","projectHash":"abc","startTime":"2026-11-01T02:10:00.000Z"}
+{"id":"gm3","timestamp":"2026-11-01T02:10:05.000Z","type":"gemini","model":"gemini-4-neon","tokens":{"input":300,"output":30,"cached":0,"thoughts":0}}
+{"id":"gm1","timestamp":"2026-11-01T02:12:00.000Z","type":"gemini","model":"gemini-4-neon","tokens":{"input":1000,"output":100,"cached":400,"thoughts":50,"tool":0,"total":1150}}

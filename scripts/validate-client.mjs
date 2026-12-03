@@ -123,13 +123,13 @@ const mkMetrics = (total, calls, cost, sessions) => ({
 const byDayFixture = [];
 for (let i = 13; i >= 0; i--) byDayFixture.push({ day: dayKey(i), ...mkMetrics(1_000_000 + i * 80_000, 8 + i, 0.4, 2) });
 const usageModelA = {
-  model: 'demo-model-a', display: 'Demo Model A', provider: 'demo-1', providers: ['demo-1'],
+  model: 'demo-model-a', display: 'Demo Model A', provider: 'demo-1', providers: ['demo-1'], tools: ['claude', 'dsh'], priceSource: 'aa',
   ...mkMetrics(12_000_000, 40, 4.2, 5), share: 0.75, localRank: 1,
   aa: { slug: 'demo-a', name: 'Demo Model A', intelligence: 53.2, price: { input: 0.55, output: 2.2, cacheHit: 0.12 }, blended31: 1 },
   globalWeekly: { rank: 9, tokensLabel: '742B', authorDisplay: 'Demo Labs' }, arenaRank: 1,
 };
 const usageModelB = {
-  model: 'demo-model-c', display: 'Demo Model C', provider: 'demo-2', providers: ['demo-2'],
+  model: 'demo-model-c', display: 'Demo Model C', provider: 'demo-2', providers: ['demo-2'], tools: ['codex'], priceSource: null,
   ...mkMetrics(4_000_000, 15, null, 3), share: 0.25, localRank: 2,
   aa: null, globalWeekly: null, arenaRank: null,
 };
@@ -140,12 +140,35 @@ const usageRangeFixture = (total, calls, cost) => ({
     { provider: 'demo-1', display: 'Demo Gateway A', ...mkMetrics(Math.round(total * 0.75), 30, cost, 3), share: 0.75, models: 1 },
     { provider: 'demo-2', display: 'Demo Gateway B', ...mkMetrics(Math.round(total * 0.25), 10, null, 1), share: 0.25, models: 1 },
   ],
+  byTool: [
+    { tool: 'claude', display: 'Claude Code', ...mkMetrics(Math.round(total * 0.6), 20, cost, 2), share: 0.6, models: 1, costCoverage: 1 },
+    { tool: 'codex', display: 'Codex CLI', ...mkMetrics(Math.round(total * 0.25), 10, null, 1), share: 0.25, models: 1, costCoverage: 0 },
+    { tool: 'dsh', display: 'DeepSeek Harness', ...mkMetrics(Math.round(total * 0.15), 10, null, 1), share: 0.15, models: 1, costCoverage: 0 },
+  ],
   costCoverage: 0.75,
+});
+// 逐工具视图（宿主 report.views）：选中某个工具时 KPI / 趋势 / 排行都换成它的
+const usageToolView = (share) => ({
+  totals: mkMetrics(Math.round(16_000_000 * share), 20, 2.1, 2),
+  ranges: {
+    today: usageRangeFixture(Math.round(2_000_000 * share), 3, 0.3),
+    d7: usageRangeFixture(Math.round(9_000_000 * share), 12, 1.1),
+    d30: usageRangeFixture(Math.round(15_000_000 * share), 18, 2.0),
+    all: usageRangeFixture(Math.round(16_000_000 * share), 20, 2.1),
+  },
+  byDay: byDayFixture,
+  costCoverage: 1,
 });
 const usageFixture = {
   version: 1, ok: true, generatedAt: nowMs - 20_000, durationMs: 11,
   sources: {
-    sessions: { dir: '/demo/.dsh/sessions', files: 6, parsed: 6, reparsed: 0, failed: 0, skipped: 0, events: 55, cache: 'warm' },
+    sessions: { dir: '/demo/.dsh/sessions', files: 6, parsed: 6, reparsed: 0, failed: 0, skipped: 0, events: 55, duplicates: 4, cache: 'warm' },
+    tools: [
+      { id: 'dsh', label: 'DeepSeek Harness', detected: true, dirs: ['/demo/.dsh/sessions'], files: 2, parsed: 2, failed: 0, skipped: 0, events: 10 },
+      { id: 'claude', label: 'Claude Code', detected: true, dirs: ['/demo/.claude/projects'], files: 3, parsed: 3, failed: 0, skipped: 0, events: 25 },
+      { id: 'codex', label: 'Codex CLI', detected: true, dirs: ['/demo/.codex/sessions'], files: 1, parsed: 1, failed: 0, skipped: 0, events: 20 },
+      { id: 'gemini', label: 'Gemini CLI', detected: false, dirs: [], files: 0, parsed: 0, failed: 0, skipped: 0, events: 0 },
+    ],
     accounts: { available: true, path: '/demo/.dsh/dsh-usage/provider-snapshots.json' },
   },
   totals: mkMetrics(16_000_000, 55, 4.2, 5),
@@ -161,9 +184,11 @@ const usageFixture = {
     { provider: 'demo-2', displayName: 'Demo Gateway B', credential: 'none', balance: null, plan: [] },
   ],
   inventory: { models: 3, providers: ['demo-1', 'demo-2'] },
+  views: { claude: usageToolView(0.6), codex: usageToolView(0.25), dsh: usageToolView(0.15) },
   costCoverage: 0.75,
   // 第 1 条是认不出的句子（按数据原样显示）；后两条是宿主 lib/usage.js 的真实句式，英文界面必须被翻译
-  warnings: ['demo：1 个会话文件解析失败，已跳过（不影响其余统计）。', '2 个会话文件解析失败（坏帧 / 被占用），已跳过且不影响其它文件', '快照里没有可匹配的 Artificial Analysis 价格数据，费用无法估算（联网刷新后自动恢复）'],
+  // 第 4 条是外部工具的解析失败句式（带工具名）
+  warnings: ['demo：1 个会话文件解析失败，已跳过（不影响其余统计）。', '2 个会话文件解析失败（坏帧 / 被占用），已跳过且不影响其它文件', '快照里没有可匹配的 Artificial Analysis 价格数据，费用无法估算（联网刷新后自动恢复）', 'Codex CLI：1 个日志文件解析失败，已跳过且不影响其它工具'],
 };
 
 // ---- window.__ModuleLoader__ 队列壳 + localStorage/document 桩 ----
@@ -397,6 +422,15 @@ for (const lang of LOCALES) {
     ['P1-13 数据源刷新失败可见（宿主句式已本地化）', has(P.metaError, L('panel.metaError', { message: L('host.allSourcesFailed') })) && P.metaError.includes('role="status"')],
     ['P1-13 快照写入失败可见且不重复前缀', has(P.writeError, L('panel.writeError', { message: 'EACCES demo' })) && !P.writeError.includes('快照写盘失败')],
     ['宿主用量 warnings 按句式本地化', has(P.local, L('host.parseFailed', { n: 2 })) && has(P.local, L('host.noAaPrices'))],
+    ['外部工具 warning（带工具名）按句式本地化', has(P.local, L('host.toolParseFailed', { tool: 'Codex CLI', n: 1 }))],
+    ['按工具筛选：全部工具 + 有用量的工具', has(panelLocal, L('usage.toolAll')) && panelLocal.includes(`aria-label="${escHtml(L('usage.toolAria'))}"`)
+      && ['tool.claude', 'tool.codex', 'tool.dsh'].every((k) => has(panelLocal, L(k)))],
+    ['按工具分布：三行 + 点选提示', has(panelLocal, L('usage.byTool')) && (panelLocal.match(/mrr-usage-toolrow/g) || []).length === 3
+      && has(panelLocal, L('usage.toolPick', { tool: L('tool.claude') }))],
+    ['排行行内的来源工具标签', panelLocal.includes('mrr-usage-tooltags') && has(panelLocal, L('usage.toolsOf', { tools: `${L('tool.claude')} / ${L('tool.dsh')}` }))],
+    ['价格口径说明（AA 快照、无价格不估算）', has(panelLocal, L('usage.priceRule'))],
+    ['统计详情：逐工具状态 + 未检测到 + 去重条数', has(panelLocal, L('usage.toolStatus', { tool: L('tool.claude'), files: 3, parsed: 3, events: 25 }))
+      && has(panelLocal, L('usage.toolNotFound', { tool: L('tool.gemini') })) && has(panelLocal, L('usage.duplicates', { n: 4 }))],
     // ---- LB-19：LiveBench 官方口径矛盾说明 ----
     ['LiveBench 官方口径矛盾说明', has(panelLivebench, L('lb.notesHint')) && has(panelLivebench, L('lb.foot'))
       && has(panelLivebench, L('lb.sub', { overall: T.lbMethodSuffix(snapshot.livebench.overall) }))],
@@ -572,7 +606,7 @@ unit('宿主句式：中文表与 lib/usage.js / lib/index.js 原句一致', () 
   return /快照写盘失败：\$\{/.test(hostSource);
 });
 unit('宿主句式：中文原样、英文翻译、认不出的原样', () => {
-  const vars = { n: '3', ms: '1500', dir: '/tmp/demo', error: 'EACCES' };
+  const vars = { n: '3', ms: '1500', dir: '/tmp/demo', error: 'EACCES', tool: 'Codex CLI' };
   const keys = Object.keys(T.STRINGS.zh).filter((k) => k.startsWith('host.') && k !== 'host.writeFailed');
   const bad = [];
   for (const k of keys) {
