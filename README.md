@@ -89,6 +89,7 @@
 - **费用**：按 **Artificial Analysis 公开美元价**（USD / 1M tokens）× 本机 token 用量**估算**，
   面板显示**定价覆盖度**（已定价 tokens 占比）；部分网关私有模型没有公开价，对应费用显示「—」，不用 0 冒充；
   估算不等于你的账单，且首次运行时抓取成功前不显示费用估算。
+- **所有 AI 编程工具**：除 DSH 自己的会话外，还会只读本机 Claude Code、Codex CLI、Gemini CLI、Qwen Code、OpenCode 的日志（路径见「隐私」一节）。KPI、趋势、排行默认合并所有工具，可按工具筛选，另有「按工具分布」；排行每行标注来源工具。没装的工具不报错，只在「统计详情」里标「未检测到」。日志格式与去重口径参考了开源项目 [Tokdash](https://github.com/JingbiaoMei/Tokdash)（MIT），未拷贝其代码。
 - 数据来自本机会话日志的只读聚合，**不上传、不联网**。
 
 ### 3）通用交互：排序 / 明细抽屉 / CSV 导出 / 来源状态条
@@ -267,12 +268,14 @@ OpenRouter 月 / 市场份额）来自 **4 个公开数据源**（LMArena / Arti
 
 **本机用量口径**
 
-- **读什么**：只读上表所列的本机路径（DSH 配置 + 会话日志）；不读聊天正文，不上传，浏览器端不发起任何外部请求。详见「隐私」一节。
+- **读什么**：只读「隐私」一节所列的本机路径（DSH 配置 + DSH 与其它 AI 编程工具的会话日志）；不读聊天正文，不上传，浏览器端不发起任何外部请求。详见「隐私」一节。
 - **token 口径**：未缓存输入、缓存读、缓存写、输出四类分开统计，`总 tokens = 四者之和`；同一轮次（turn/step）的
   临时用量事件与最终用量事件只算一次（以最终事件为准）；调用次数 = 去重后的用量事件数。
 - **费用（估算）**：按 **Artificial Analysis 公开美元价**（USD / 1M tokens）× 本机 token 用量估算，界面标注「估算」，
   **不是账单**；只对能匹配到公开价格的模型计价，未定价模型显示 `—`（不显示 0）；面板会显示**定价覆盖度**
   （已定价 tokens 占总 tokens 的比例）。内置快照不含 AA 数据，因此**首次运行时抓取成功前不显示费用估算**。
+- **跨工具去重**：Claude Code 同一条消息的多次流式写入取最终值，同一 `message.id` 出现在多个文件（子代理、复制）只计一次；Codex 恢复 / fork 复制到新文件的历史事件按「会话 + 累计用量」识别，只计一次；Gemini / Qwen / OpenCode 按消息 id 去重。各工具的「输入」都换算成未缓存输入（Codex、Gemini、Qwen 的输入本身含缓存命中，已扣除）。
+- **价格自动跟随榜单**：费用只用榜单快照里 Artificial Analysis 的价格，按与榜单相同的模型名归一化规则匹配（去厂商前缀、`:free` 等渠道后缀和日期版本）。新模型一进快照就自动有价，不用更新插件；匹配不到的模型显示「无价格」，不计入估算，也不按相近模型猜价。OpenRouter 快照目前不含价格，所以没有用作补充。
 - **时区与分桶**：按 **Asia/Shanghai（UTC+8）自然日**分桶；「今日」= 本机时区的今天自然日；
   「近 7 天 / 近 30 天」均含今天。
 - **统计起点**：统计覆盖宿主**能读到的全部会话日志**——包括早于插件安装的历史会话；旧日志被清理后，
@@ -287,6 +290,11 @@ OpenRouter 月 / 市场份额）来自 **4 个公开数据源**（LMArena / Arti
 |---|---|---|
 | `<DSH_HOME>/profiles/*/cordis.patch.yml` | 得到本机已接入的 provider / 模型清单，用于「已接入」标记 | 只读 |
 | `<DSH_HOME>/sessions/**/session*.jsonl(.zstd)` | 解析 usage 事件，聚合本机用量 | 只读 |
+| `~/.claude/projects/**/*.jsonl`（Claude Code，含 `subagents/`；`CLAUDE_CONFIG_DIR` 覆盖） | 读 assistant 消息里的 `usage`，聚合本机用量 | 只读 |
+| `~/.codex/sessions/**`、`~/.codex/archived_sessions/**` 的 `*.jsonl` / `*.jsonl.zst`（Codex CLI；`CODEX_HOME` 覆盖） | 读 `token_count` 事件 | 只读 |
+| `~/.gemini/tmp/*/chats/session-*.json(l)`（Gemini CLI） | 读 `type: gemini` 消息的 `tokens` | 只读 |
+| `~/.qwen/projects/*/chats/*.jsonl`、`~/.qwen/tmp/*/chats/*.jsonl`（Qwen Code；`QWEN_RUNTIME_DIR` / `QWEN_HOME` 覆盖） | 读 assistant 记录的 `usageMetadata` | 只读 |
+| `~/.local/share/opencode/opencode.db`（OpenCode，SQLite 只读打开；没有数据库时读旧版 `storage/message/**/*.json`；`XDG_DATA_HOME` 覆盖） | 读 assistant 消息的 `tokens` | 只读 |
 | `<DSH_HOME>/dsh-usage/provider-snapshots.json`（若存在） | 展示渠道余额 / 套餐窗口（可选） | 只读 |
 
 - **不上传**：没有遥测、没有登录、没有服务端；聚合结果与 CSV 导出都只留在本机。

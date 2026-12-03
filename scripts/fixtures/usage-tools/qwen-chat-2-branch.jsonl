@@ -1,0 +1,2 @@
+{"uuid":"q1","sessionId":"q-sess","timestamp":"2026-11-01T05:00:05.000Z","type":"assistant","model":"qwen4-max","usageMetadata":{"promptTokenCount":500,"candidatesTokenCount":50,"cachedContentTokenCount":100,"thoughtsTokenCount":20,"totalTokenCount":570}}
+{"uuid":"q2","sessionId":"q-branch","timestamp":"2026-11-01T05:30:00.000Z","type":"assistant","model":"qwen4-max","usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"cachedContentTokenCount":0,"thoughtsTokenCount":0,"totalTokenCount":110}}

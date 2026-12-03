@@ -8,6 +8,7 @@
 
 ### Added
 
+- **本机所有 AI 编程工具的用量**：「本机接入」的用量仪表盘除 DSH 会话外，还只读统计 Claude Code（`~/.claude/projects`）、Codex CLI（`~/.codex/sessions`、`archived_sessions`，含 `.jsonl.zst`）、Gemini CLI（`~/.gemini/tmp/*/chats`）、Qwen Code（`~/.qwen/projects/*/chats`）与 OpenCode（`opencode.db`，旧版消息文件兜底）。新增按工具筛选、「按工具分布」、排行行内的来源工具标签与逐工具的统计详情；跨文件去重（流式写入、子代理、恢复 / fork 副本）。费用仍只按榜单快照里的 AA 价格匹配，新模型进快照即自动有价，匹配不到显示「无价格」。某个工具缺失或文件损坏只影响它自己（给 warning）。日志格式参考 [Tokdash](https://github.com/JingbiaoMei/Tokdash)（MIT），未拷贝代码。磁盘缓存版本升到 2（升级后首次读取会重建一次）。
 - **英文界面**：面板全部界面文案（标签页、表头、提示、空态、按钮、aria-label、刷新反馈、明细抽屉、CSV 表头）
   改由内置的 zh / en 字符串表提供。语言跟随 DSH：优先读宿主 `locale` 服务（`getSnapshot().active`，通过
   `ctx.inject(['locale'])` 可选接入，旧宿主没有该服务时面板照常工作），其次 `<html lang>`、`navigator.language`，

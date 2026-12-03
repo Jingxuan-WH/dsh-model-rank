@@ -30,6 +30,7 @@ const tempDataDir = join(workRoot, 'data');
 const tempHome = join(workRoot, 'home');
 process.env.DSH_MODEL_RANK_DATA_DIR = tempDataDir;
 process.env.DSH_HOME = tempHome;
+process.env.DSH_MODEL_RANK_TOOLS_HOME = tempHome; // 外部工具（Claude Code / Codex …）日志也只看临时目录
 
 // 假 profile 清单：验证「净化后的 bundled 快照不含 userProviders 时，冷启动 inventory 仍能实时读 profiles」。
 // 只写假 provider/model 名，不涉及任何真实本机数据。
