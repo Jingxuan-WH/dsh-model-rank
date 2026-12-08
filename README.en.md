@@ -61,7 +61,7 @@ A "Model Rank" icon then appears in the left sidebar; open it to see seven tabs.
 | **Capability** | LiveBench 2.0 long-task / agent capability: the official weighted overall score and each category | [LiveBench](https://livebench.ai/) ¹ |
 | **OpenRouter Week / Month** | Real token usage over the last 7 / 30 days | [OpenRouter](https://openrouter.ai/rankings) |
 | **Market Share** | Weekly request share by vendor | [OpenRouter](https://openrouter.ai/rankings) |
-| **Local** | Your connected providers and models, plus the local usage dashboard | Your own machine |
+| **Local** | Your connected providers and models; usage in three views: Overview, Daily activity and Model ranking | Your own machine |
 
 <sub>¹ Fetched only at runtime on your machine and never shipped in the package. These two tabs may be empty right after install and fill in after the host's first successful refresh.</sub>
 
@@ -78,9 +78,10 @@ The boards measure different things (preference ≠ capability index ≠ usage),
 | Qwen Code | `~/.qwen/projects/*/chats/`, `~/.qwen/tmp/*/chats/` |
 | OpenCode | `~/.local/share/opencode/opencode.db` (honors `XDG_DATA_HOME`) |
 
+- **Views**: Overview shows the total, share by tool, a tokens-per-hour (today / last 7 days) or per-day chart, tokens by type and a details table. Daily activity is a heatmap by day, by year or by month, for tokens, cost or messages. Model ranking is the earlier KPI, trend and searchable ranking.
 - **Ranges**: today, the last 7 days, the last 30 days, and all history (including sessions from before you installed the plugin). Days are calendar days in Asia/Shanghai time.
 - **Tokens**: uncached input, cache reads, cache writes and output are counted separately, and the total is their sum. A record that shows up in several files (streaming rewrites, subagents, resumed or forked sessions) is counted once.
-- **Cost**: the Artificial Analysis public price from the leaderboard snapshot × your token usage. This is an **estimate, not a bill**. New models get a price as soon as they enter the snapshot, with no plugin update. Models without a matching price show "no price"; the plugin never guesses one from a similar model. The panel also shows what share of your tokens is priced.
+- **Cost**: the Artificial Analysis public price from the leaderboard snapshot × your token usage. This is an **estimate, not a bill**. "Cache savings" is what cache reads saved by being billed at the cache-hit price instead of the input price, counted only for models where AA lists both prices. New models get a price as soon as they enter the snapshot, with no plugin update. Models without a matching price show "no price"; the plugin never guesses one from a similar model. The panel also shows what share of your tokens is priced.
 - **Failures**: a tool that isn't installed shows as "not detected". If one tool's files are broken, you get a warning and the other tools are unaffected.
 
 ## 🔒 Privacy

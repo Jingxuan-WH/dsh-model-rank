@@ -61,7 +61,7 @@ dsh plugin --profile web add https://github.com/Jingxuan-WH/dsh-model-rank
 | **能力榜** | LiveBench 2.0 长任务 / Agent 能力：官方加权综合分 + 各类分项 | [LiveBench](https://livebench.ai/) ¹ |
 | **OpenRouter 周 / 月** | 近 7 天 / 30 天真实的 token 用量排行 | [OpenRouter](https://openrouter.ai/rankings) |
 | **市场份额** | 各厂商的请求份额（周） | [OpenRouter](https://openrouter.ai/rankings) |
-| **本机接入** | 你接入的渠道与模型、本机用量仪表盘 | 你自己的电脑 |
+| **本机接入** | 你接入的渠道与模型；用量分「概览」「每日活跃」「模型排行」三个视图 | 你自己的电脑 |
 
 <sub>¹ 只在你的电脑上运行时抓取，不随安装包分发，所以刚装好时这两页可能是空的，等宿主第一次联网刷新后会自动出现。</sub>
 
@@ -78,9 +78,10 @@ dsh plugin --profile web add https://github.com/Jingxuan-WH/dsh-model-rank
 | Qwen Code | `~/.qwen/projects/*/chats/`、`~/.qwen/tmp/*/chats/` |
 | OpenCode | `~/.local/share/opencode/opencode.db`（支持 `XDG_DATA_HOME`） |
 
+- **视图**：「概览」显示总量、各工具占比、每小时（今日 / 近 7 天）或每天的 token 曲线、按类型的 token 和明细；「每日活跃」是按天的热力图，可按年或按月看，指标可选 tokens、费用或消息数；「模型排行」是原来的 KPI、趋势和可搜索的排行。
 - **范围**：今日、近 7 天、近 30 天和全部历史（包括装插件之前的会话），按北京时间自然日分桶。
 - **tokens**：分别统计未缓存输入、缓存读、缓存写和输出，四项相加就是总量。同一条记录出现在多个文件里时（比如流式重写、子代理、恢复或分叉的会话），只计一次。
-- **花费**：用榜单里 Artificial Analysis 的公开价格乘以 token 用量得到**估算值，不是账单**。新模型进榜后会自动有价格，不用更新插件；匹配不到价格的模型显示「无价格」，插件不按相近的模型猜价。面板会注明有多大比例的 token 已计价。
+- **花费**：用榜单里 Artificial Analysis 的公开价格乘以 token 用量得到**估算值，不是账单**。「缓存节省」是缓存读取按缓存命中价而不是输入价计费省下的钱，只算 AA 同时给出两种价格的模型。新模型进榜后会自动有价格，不用更新插件；匹配不到价格的模型显示「无价格」，插件不按相近的模型猜价。面板会注明有多大比例的 token 已计价。
 - **容错**：没装的工具显示「未检测到」；某个工具的文件损坏只会给一条提示，不影响其它工具。
 
 ## 🔒 隐私

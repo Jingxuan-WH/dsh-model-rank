@@ -38,6 +38,7 @@ await plugin.apply({
 
 function mount(data) {
   cache.set('dsh-model-rank:tab', 'local');
+  cache.set('dsh-model-rank:usage-view', 'ranking'); // 模型排行视图（默认是概览）
   cache.set('dsh-model-rank:snapshot', JSON.stringify({ snapshot, inventory, meta: {}, at: Date.now() }));
   cache.set('dsh-model-rank:usage', JSON.stringify({ usage: data, at: Date.now() }));
   let tree;
