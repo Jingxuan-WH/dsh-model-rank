@@ -119,7 +119,25 @@ const mkMetrics = (total, calls, cost, sessions) => ({
   inputTokens: Math.round(total * 0.5), outputTokens: Math.round(total * 0.14),
   cacheReadTokens: Math.round(total * 0.32), cacheWriteTokens: Math.round(total * 0.04),
   reasoningTokens: 0, totalTokens: total, calls, sessions, estimatedCostUsd: cost,
+  cacheSavingsUsd: typeof cost === 'number' ? Math.round(cost * 2.5 * 100) / 100 : null,
 });
+// 近 7 天的小时桶（宿主 byHour：Asia/Shanghai 自然日对齐、168 个、补零）；最近 3 个小时有用量
+const SH = 8 * 3600e3;
+const shDay = (ms) => new Date(ms + SH).toISOString().slice(0, 10);
+const d7StartMs = Date.parse(`${shDay(nowMs - 6 * 86400e3)}T00:00:00.000Z`) - SH;
+const curHour = Math.floor(nowMs / 3600e3) * 3600e3;
+const byHourFixture = [];
+for (let i = 0; i < 168; i++) {
+  const t = d7StartMs + i * 3600e3;
+  const back = (curHour - t) / 3600e3;
+  const hot = back >= 0 && back < 3;
+  byHourFixture.push(hot
+    ? { t, totalTokens: 300_000 * (3 - back), calls: 2, estimatedCostUsd: 0.05, tools: { claude: 200_000 * (3 - back), codex: 100_000 * (3 - back) } }
+    : { t, totalTokens: 0, calls: 0, estimatedCostUsd: null, tools: {} });
+}
+// 每日活跃热力图（宿主 calendar：有用量的每一天，稀疏、升序）
+const calendarFixture = [];
+for (let i = 40; i >= 0; i -= 3) calendarFixture.push({ day: shDay(nowMs - i * 86400e3), tokens: 500_000 + i * 40_000, calls: 5 + i, cost: i % 2 ? 0.3 : null });
 const byDayFixture = [];
 for (let i = 13; i >= 0; i--) byDayFixture.push({ day: dayKey(i), ...mkMetrics(1_000_000 + i * 80_000, 8 + i, 0.4, 2) });
 const usageModelA = {
@@ -157,6 +175,8 @@ const usageToolView = (share) => ({
     all: usageRangeFixture(Math.round(16_000_000 * share), 20, 2.1),
   },
   byDay: byDayFixture,
+  byHour: byHourFixture,
+  calendar: calendarFixture,
   costCoverage: 1,
 });
 const usageFixture = {
@@ -179,6 +199,8 @@ const usageFixture = {
     all: usageRangeFixture(16_000_000, 55, 4.2),
   },
   byDay: byDayFixture,
+  byHour: byHourFixture,
+  calendar: calendarFixture,
   accounts: [
     { provider: 'demo-1', displayName: 'Demo Gateway A', credential: 'env', balance: { currency: 'CNY', total: 128.5, updatedAt: nowMs - 7200e3 }, plan: [{ key: '5h', percent: 62, resetsAt: new Date(nowMs + 7200e3).toISOString() }] },
     { provider: 'demo-2', displayName: 'Demo Gateway B', credential: 'none', balance: null, plan: [] },
@@ -253,7 +275,10 @@ const icon = registered.find((r) => r.options.name === 'sidebar.panellist');
 if (!main || !icon) throw new Error('main 或 sidebar.panellist 未注册');
 
 // 每个 tab 单独渲染一次（localStorage 里先放 tab key + 用量缓存）
-function renderPanelCustom(tab, snapshotObj, usageObj, metaObj) {
+// 「本机接入」的用量视图默认是「概览」；原有断言针对「模型排行」视图，显式指定
+function renderPanelCustom(tab, snapshotObj, usageObj, metaObj, usageView = 'ranking', usageRange = null) {
+  store.set('dsh-model-rank:usage-view', usageView);
+  if (usageRange) store.set('dsh-model-rank:usage-range', usageRange); else store.delete('dsh-model-rank:usage-range');
   store.set('dsh-model-rank:snapshot', JSON.stringify({ snapshot: snapshotObj, meta: metaObj || metaFixture, inventory: inventoryFixture, at: nowMs }));
   store.set('dsh-model-rank:tab', tab);
   store.set('dsh-model-rank:usage', JSON.stringify({ usage: usageObj || usageFixture, at: nowMs - 40_000 }));
@@ -284,6 +309,12 @@ function renderAll() {
   out.arena = renderPanel('arena');
   out.aa = renderPanel('aa');
   out.local = renderPanel('local');
+  out.localOverview = renderPanelCustom('local', snapshot, usageFixture, metaFixture, 'overview');
+  out.localOverviewToday = renderPanelCustom('local', snapshot, usageFixture, metaFixture, 'overview', 'today');
+  out.localOverviewAll = renderPanelCustom('local', snapshot, usageFixture, metaFixture, 'overview', 'all');
+  out.localActivity = renderPanelCustom('local', snapshot, usageFixture, metaFixture, 'activity');
+  store.delete('dsh-model-rank:usage-view');
+  out.localDefault = renderPanelCustom('local', snapshot, usageFixture, metaFixture, 'bogus');
   out.livebench = renderPanel('livebench');
   out.week = renderPanel('week');
   out.month = renderPanel('month');
@@ -431,6 +462,28 @@ for (const lang of LOCALES) {
     ['价格口径说明（AA 快照、无价格不估算）', has(panelLocal, L('usage.priceRule'))],
     ['统计详情：逐工具状态 + 未检测到 + 去重条数', has(panelLocal, L('usage.toolStatus', { tool: L('tool.claude'), files: 3, parsed: 3, events: 25 }))
       && has(panelLocal, L('usage.toolNotFound', { tool: L('tool.gemini') })) && has(panelLocal, L('usage.duplicates', { n: 4 }))],
+    // ---- 用量视图：概览 / 每日活跃 / 模型排行 ----
+    ['视图切换：三个视图按钮', ['overview', 'activity', 'ranking'].every((id) => P.localOverview.includes(`data-view="${id}"`))
+      && has(P.localOverview, L('uv.overview')) && has(P.localOverview, L('uv.activity')) && has(P.localOverview, L('uv.ranking'))],
+    ['视图：未知的记忆值退回概览', P.localDefault.includes('class="mrr-ov"') && P.localDefault.includes('data-view="overview"')],
+    ['概览：大号总量 + 会话数', P.localOverview.includes('mrr-ov-hero') && P.localOverview.includes('>9.0M<') && has(P.localOverview, L('ov.sessions', { n: 4 }))],
+    ['概览：逐工具行（点选 + 份额 + 费用）', (P.localOverview.match(/class="mrr-ov-tool"/g) || []).length === 3
+      && has(P.localOverview, L('ov.toolLine', { pct: '60.0%', cost: '$2.40' })) && has(P.localOverview, L('ov.toolPick', { tool: L('tool.codex') }))],
+    ['概览：近 7 天按小时画每个工具一条线', has(P.localOverview, L('ov.chart.hour')) && (P.localOverview.match(/class="mrr-ov-series"/g) || []).length === 3
+      && P.localOverview.includes('data-tool="claude"') && P.localOverview.includes('mrr-ov-line')],
+    ['概览：今日只画今天的小时', has(P.localOverviewToday, L('ov.chart.hour')) && (P.localOverviewToday.match(/class="mrr-ov-hit"/g) || []).length <= 24],
+    ['概览：全部范围按天', has(P.localOverviewAll, L('ov.chart.day')) && (P.localOverviewAll.match(/class="mrr-ov-hit"/g) || []).length === byDayFixture.length],
+    ['概览：总计五项（含缓存节省估算）', ['ov.total', 'ov.cached', 'ov.uncached', 'ov.output', 'ov.savings'].every((k) => has(P.localOverview, L(k)))
+      && P.localOverview.includes('$6.00') && has(P.localOverview, L('ov.savings.title'))],
+    ['概览：按类型的 token 条（四段）', (P.localOverview.match(/<i data-type="/g) || []).length === 4 && has(P.localOverview, L('ov.type.cacheWrite'))],
+    ['概览：明细表（模型、无价格、下划线）', has(P.localOverview, L('ov.details')) && P.localOverview.includes('mrr-ov-underline')
+      && has(P.localOverview, 'Demo Model A') && has(P.localOverview, L('usage.noPrice')) && has(P.localOverview, L('ov.estNote'))],
+    ['每日活跃：年视图热力图', P.localActivity.includes('class="mrr-act"') && P.localActivity.includes('data-mode="year"')
+      && (P.localActivity.match(/class="mrr-act-week"/g) || []).length >= 52 && P.localActivity.includes('data-level="7"')],
+    ['每日活跃：指标与月 / 年切换', ['act.month', 'act.year', 'act.metric.tokens', 'act.metric.cost', 'act.metric.calls'].every((k) => has(P.localActivity, L(k)))
+      && has(P.localActivity, L('act.less')) && has(P.localActivity, L('act.more'))],
+    ['每日活跃：不显示时间范围切换', !P.localActivity.includes(`aria-label="${escHtml(L('usage.rangeAria'))}"`)],
+    ['每日活跃：活跃天数小结', has(P.localActivity, L('act.summary', { days: String(calendarFixture.filter((d) => d.day.slice(0, 4) === shDay(nowMs).slice(0, 4)).length), total: '' }).replace(/\s*$/, '').split(' · ')[0])],
     // ---- LB-19：LiveBench 官方口径矛盾说明 ----
     ['LiveBench 官方口径矛盾说明', has(panelLivebench, L('lb.notesHint')) && has(panelLivebench, L('lb.foot'))
       && has(panelLivebench, L('lb.sub', { overall: T.lbMethodSuffix(snapshot.livebench.overall) }))],
@@ -624,6 +677,14 @@ unit('宿主句式：中文原样、英文翻译、认不出的原样', () => {
 });
 unit('LiveBench 口径后缀：weighted-mean 不重复、equal-mean 用文案', () => T.lbMethodSuffix('weighted-mean') === '' && T.lbMethodSuffix(null) === ''
   && T.lbMethodSuffix('equal-mean') === T.t('lb.subOverallSep') + T.t('lb.method.equal') && T.lbMethodSuffix('x') === T.t('lb.subOverallSep') + 'x');
+unit('概览占比一位小数：99.56% 不显示成 100%', () => T.fmtShare(0.9956) === '99.6%' && T.fmtShare(0.9999) === '99.9%' && T.fmtShare(1) === '100%'
+  && T.fmtShare(0.004) === '0.4%' && T.fmtShare(0.0004) === '<0.1%' && T.fmtShare(0) === '0%' && T.fmtShare(null) === '—');
+unit('概览坐标轴：好看的刻度', () => T.niceStep(3.3e7 / 3) === 2e7 && T.niceStep(7) === 10 && T.niceStep(2.2) === 2.5 && T.niceStep(0) === 1);
+unit('概览曲线：单调插值不越界（不冲到 0 以下）', () => {
+  const d = T.monotonePath([[0, 100], [10, 0], [20, 100], [30, 100]]);
+  const ys = [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => Number(m[2]));
+  return d.startsWith('M0.0,100.0') && ys.every((y) => y >= 0 && y <= 100);
+});
 unit('侧栏入口 label 随语言求值（函数形式）', () => {
   const label = icon.options.label;
   if (typeof label !== 'function') return false;

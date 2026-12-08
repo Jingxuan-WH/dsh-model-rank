@@ -147,6 +147,23 @@ const astra = models.get('gpt-6.2-astra');
 check(astra && astra.tools[0] === 'codex' && astra.tools.includes('dsh'), 'gpt-6.2-astra 同时来自 Codex 和 DSH：tools 按用量排序');
 close(first.views.codex?.ranges.all.byModel.find((m) => m.model === 'gpt-6.2-astra')?.estimatedCostUsd, 0.0064, 'Codex 视图里 gpt-6.2-astra 的费用（缓存命中按 cacheHit 价）', 1e-4);
 close(first.views.opencode?.totals.estimatedCostUsd, 0.0008, 'OpenCode 费用（reasoning 按输出价）', 1e-4);
+
+console.log('\n[2b] 概览 / 每日活跃需要的数据：缓存节省、小时桶、日历');
+close(first.views.gemini?.totals.cacheSavingsUsd, 400 * (1 - 0.25) / 1e6, 'Gemini 缓存节省 = 缓存读 ×（输入价 − 缓存命中价）', 1e-4);
+eq(models.get('claude-sonnet-5')?.cacheSavingsUsd, null, '无价格的模型没有缓存节省（null，不猜）');
+check(typeof first.totals.cacheSavingsUsd === 'number' && first.totals.cacheSavingsUsd > 0, '合计缓存节省是正数');
+eq(first.byHour.length, 168, 'byHour：近 7 天 168 个小时桶');
+const d7StartMs = Date.parse('2026-10-26T00:00:00.000Z') - 8 * 3_600_000;
+eq(first.byHour[0].t, d7StartMs, 'byHour 从近 7 天第一天的 0 点（Asia/Shanghai）开始');
+check(first.byHour.every((b, i) => b.t === d7StartMs + i * 3_600_000), 'byHour 连续、每小时一个');
+eq(first.byHour.reduce((sum, b) => sum + b.totalTokens, 0), first.ranges.d7.metrics.totalTokens, 'byHour 之和 = 近 7 天合计');
+eq(first.byHour.reduce((sum, b) => sum + b.calls, 0), first.ranges.d7.metrics.calls, 'byHour 调用数之和 = 近 7 天调用数');
+check(first.byHour.every((b) => Object.values(b.tools).reduce((x, y) => x + y, 0) === b.totalTokens), 'byHour 每小时按工具拆分之和 = 该小时合计');
+eq(first.views.codex?.byHour.reduce((sum, b) => sum + b.totalTokens, 0), first.views.codex?.ranges.d7.metrics.totalTokens, 'Codex 视图的 byHour 之和 = Codex 近 7 天');
+eq(first.calendar.reduce((sum, d) => sum + d.tokens, 0), first.totals.totalTokens, 'calendar 之和 = 全部历史合计');
+eq(first.calendar.reduce((sum, d) => sum + d.calls, 0), first.totals.calls, 'calendar 消息数之和 = 全部调用数');
+check(first.calendar.every((d, i) => i === 0 || first.calendar[i - 1].day < d.day), 'calendar 按日期升序、不重复');
+check(first.calendar.every((d) => d.tokens > 0 || d.calls > 0), 'calendar 只列有用量的日子');
 if (ZSTD) {
   eq(models.get('gpt-6.1-sol')?.estimatedCostUsd, null, '新模型 gpt-6.1-sol 还没进快照：无价格');
   const newer = { ...SNAPSHOT, fetchedAt: '2026-11-02T00:00:00.000Z', aa: { models: [...SNAPSHOT.aa.models, aaRow('gpt-6-1-sol', 'GPT-6.1 Sol', 2, 8, 0.2)] } };

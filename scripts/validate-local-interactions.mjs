@@ -25,8 +25,9 @@ const L=(key,vars)=>plugin.__test.t(key,vars);
 // 带占位符的文案只取占位符之前的固定前缀做 includes 匹配
 const prefix=(key)=>plugin.__test.STRINGS[plugin.__test.currentLang()][key].split('{')[0];
 await plugin.apply({slots:{inject(n,f){f();},register(o,c){if(o.name==='main')Panel=c;}},get(){},effect(f){return f();}});
-function mount(data=usage){
+function mount(data=usage,view='ranking'){
  store.set('dsh-model-rank:tab','local');
+ store.set('dsh-model-rank:usage-view',view);
  store.set('dsh-model-rank:snapshot',JSON.stringify({snapshot,inventory,meta:{},at:Date.now()}));
  store.set('dsh-model-rank:usage',JSON.stringify({usage:data,at:Date.now()}));
  let tree; act(()=>{tree=TestRenderer.create(React.createElement(Panel));});return tree;
@@ -84,8 +85,12 @@ test('each tab retains its own search without carrying a hidden filter into anot
 const toolBucket=(total,model)=>({metrics:{totalTokens:total,calls:3,sessions:1},byModel:[{model,display:model,provider:'p',totalTokens:total,calls:3,localRank:1,tools:[]}],byProvider:[],
  byTool:[{tool:'claude',totalTokens:700,calls:2,share:0.7},{tool:'codex',totalTokens:300,calls:1,share:0.3}]});
 const toolView=(total,model)=>({totals:{totalTokens:total,calls:3,sessions:1},ranges:{today:toolBucket(total,model),d7:toolBucket(total,model),d30:toolBucket(total,model),all:toolBucket(total,model)},byDay:[]});
+const SH=8*3600e3;const shDay=(ms)=>new Date(ms+SH).toISOString().slice(0,10);
+const hourNow=Math.floor(Date.now()/3600e3)*3600e3;
+const byHour=Array.from({length:168},(_,i)=>{const t=hourNow-(167-i)*3600e3;return i>=165?{t,totalTokens:100,calls:1,estimatedCostUsd:0.01,tools:{claude:70,codex:30}}:{t,totalTokens:0,calls:0,estimatedCostUsd:null,tools:{}};});
+const calendar=[40,20,1,0].map(d=>({day:shDay(Date.now()-d*86400e3),tokens:1000-d*10,calls:3+d,cost:0.1}));
 const toolUsage={totals:{totalTokens:1000,calls:3,sessions:2},ranges:{today:toolBucket(1000,'mixed-model'),d7:toolBucket(1000,'mixed-model'),d30:toolBucket(1000,'mixed-model'),all:toolBucket(1000,'mixed-model')},
- byDay:[],accounts:[],views:{claude:toolView(700,'claude-only-model'),codex:toolView(300,'codex-only-model')}};
+ byDay:[],byHour,calendar,accounts:[],views:{claude:{...toolView(700,'claude-only-model'),byHour,calendar},codex:{...toolView(300,'codex-only-model'),byHour,calendar}}};
 const text=(t)=>JSON.stringify(t.toJSON());
 test('tool filter swaps the dashboard to one tool and back',()=>{
  store.delete('dsh-model-rank:usage-tool');
@@ -105,6 +110,54 @@ test('tool filter swaps the dashboard to one tool and back',()=>{
 test('a remembered tool without usage falls back to all tools',()=>{
  store.set('dsh-model-rank:usage-tool','gemini');
  const t=mount(toolUsage);try{assert.ok(text(t).includes('mixed-model'));}finally{act(()=>t.unmount());store.delete('dsh-model-rank:usage-tool');}
+});
+// 用量视图：概览 / 每日活跃 / 模型排行，选择会被记住
+const viewBtn=(t,id)=>t.root.findAllByType('button').find(b=>b.props['data-view']===id);
+test('usage views switch, hide the range switch on activity and remember the choice',()=>{
+ store.delete('dsh-model-rank:usage-tool');
+ const t=mount(toolUsage,'overview');try{
+ assert.equal(cls(t,'mrr-ov').length,1,'overview renders');
+ act(()=>viewBtn(t,'activity').props.onClick());
+ assert.equal(cls(t,'mrr-act').length,1,'activity heatmap renders');
+ assert.equal(store.get('dsh-model-rank:usage-view'),'activity');
+ assert.equal(t.root.findAll(n=>n.props&&n.props['aria-label']===L('usage.rangeAria')).length,0,'no range switch on the heatmap');
+ act(()=>viewBtn(t,'ranking').props.onClick());
+ assert.equal(cls(t,'mrr-usage-modeltable').length,1,'ranking view keeps the model table');
+ act(()=>viewBtn(t,'overview').props.onClick());
+ assert.equal(cls(t,'mrr-ov').length,1);
+ }finally{act(()=>t.unmount());store.delete('dsh-model-rank:usage-tool');}
+});
+test('overview tool rows pick a tool and the details switch between model and time',()=>{
+ store.delete('dsh-model-rank:usage-tool');
+ const t=mount(toolUsage,'overview');try{
+ assert.equal(cls(t,'mrr-ov-series').length,2,'one line per tool');
+ act(()=>cls(t,'mrr-ov-tool').find(n=>n.props['data-tool']==='codex').props.onClick());
+ assert.equal(store.get('dsh-model-rank:usage-tool'),'codex');
+ assert.ok(text(t).includes('codex-only-model'),'details follow the chosen tool');
+ assert.equal(cls(t,'mrr-ov-series').length,1,'single tool draws one line');
+ act(()=>cls(t,'mrr-ov-tool')[0].props.onClick());
+ assert.equal(store.get('dsh-model-rank:usage-tool'),'all','clicking the selected tool goes back to all tools');
+ const table=()=>cls(t,'mrr-ov-table')[0];
+ assert.ok(text(t).includes('mixed-model'));
+ act(()=>button(t,L('ov.byHour')).props.onClick());
+ assert.equal(table().findAllByType('tbody')[0].findAllByType('tr').length,3,'three active hours');
+ }finally{act(()=>t.unmount());store.delete('dsh-model-rank:usage-tool');}
+});
+test('activity heatmap switches metric, month view and period',()=>{
+ const t=mount(toolUsage,'activity');try{
+ const metricBtn=()=>cls(t,'mrr-act')[0].findAllByType('button').find(n=>n.children.join('')===L('act.metric.calls'));
+ act(()=>metricBtn().props.onClick());assert.equal(metricBtn().props['data-active'],'1');
+ assert.ok(cls(t,'mrr-act-week').length>=52,'year grid');
+ const exact=(label)=>cls(t,'mrr-act')[0].findAllByType('button').find(n=>n.children.join('')===label);
+ act(()=>exact(L('act.month')).props.onClick());
+ assert.equal(cls(t,'mrr-act-month').length,1,'month grid');
+ const arrows=()=>cls(t,'mrr-act-arrow');
+ assert.equal(arrows()[1].props.disabled,true,'cannot go past the current month');
+ const before=cls(t,'mrr-act-period')[0].children.join('');
+ act(()=>arrows()[0].props.onClick());
+ assert.notEqual(cls(t,'mrr-act-period')[0].children.join(''),before,'previous month');
+ assert.equal(arrows()[1].props.disabled,false);
+ }finally{act(()=>t.unmount());}
 });
 let failed=0;
 for(const lang of LOCALES){
